@@ -13,6 +13,7 @@ import os
 import shutil
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -139,87 +140,103 @@ def fetch_market_data(target_date: datetime.date) -> dict:
     target_str = target_date.strftime("%Y-%m-%d")
 
     try:
-        # 1. 拉取对应交易日 K 线（历史日期覆盖三大指数，当日补齐上证高低点）
+        # 1. 并发拉取 K 线、当日实时行情与市场概览（避免串行多次冷启动与网络等待）
         kline_targets = [("sh000001", "sh_index")] if is_today else [
             ("sh000001", "sh_index"),
             ("sz399001", "sz_index"),
             ("sz399006", "cy_index"),
         ]
-        for sym, key in kline_targets:
-            try:
-                bar = _fetch_kline_bar(cli_prefix, sym, target_str)
-                if bar:
-                    if bar.get("close") is not None:
-                        data[key]["close"] = float(bar["close"])
-                    if bar.get("change_pct") is not None:
-                        data[key]["change_pct"] = _fmt_pct(bar["change_pct"])
-                    if key == "sh_index":
-                        if bar.get("high") is not None:
-                            data["sh_index"]["high"] = float(bar["high"])
-                        if bar.get("low") is not None:
-                            data["sh_index"]["low"] = float(bar["low"])
-                        if bar.get("change") is not None:
-                            data["sh_index"]["change"] = float(bar["change"])
-            except Exception as exc:
-                errors.append(f"kline({sym}): {exc}")
-
-        # 2. 当日通过 quote 实时获取三大指数及成交额
-        if is_today:
-            res = subprocess.run(
-                [*cli_prefix, "quote", "sh000001,sz399001,sz399006", "--json"],
-                capture_output=True, text=True, timeout=15, check=False,
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            kline_futs = [
+                (sym, key, pool.submit(_fetch_kline_bar, cli_prefix, sym, target_str))
+                for sym, key in kline_targets
+            ]
+            quote_fut = (
+                pool.submit(
+                    subprocess.run,
+                    [*cli_prefix, "quote", "sh000001,sz399001,sz399006", "--json"],
+                    capture_output=True, text=True, timeout=15, check=False,
+                )
+                if is_today else None
             )
-            if res.returncode == 0:
+            ov_fut = (
+                pool.submit(
+                    subprocess.run,
+                    [*cli_prefix, "westock", "market-overview"],
+                    capture_output=True, text=True, timeout=15, check=False,
+                )
+                if is_today else None
+            )
+
+            for sym, key, fut in kline_futs:
                 try:
-                    quotes = _unwrap_quotes(json.loads(res.stdout))
-                    sh_amt, sz_amt = None, None
-                    for item in quotes:
-                        code = item.get("symbol") or item.get("code")
-                        price = item.get("price")
-                        pct = _fmt_pct(item.get("change_pct") if item.get("change_pct") is not None else item.get("change_percent"))
-                        if code == "sh000001":
-                            if price is not None:
-                                data["sh_index"]["close"] = float(price)
-                            if item.get("change") is not None:
-                                data["sh_index"]["change"] = float(item["change"])
-                            if pct is not None:
-                                data["sh_index"]["change_pct"] = pct
-                            if item.get("high") is not None:
-                                data["sh_index"]["high"] = float(item["high"])
-                            if item.get("low") is not None:
-                                data["sh_index"]["low"] = float(item["low"])
-                            if isinstance(item.get("amount"), (int, float)):
-                                sh_amt = float(item["amount"])
-                        elif code == "sz399001":
-                            if price is not None:
-                                data["sz_index"]["close"] = float(price)
-                            if pct is not None:
-                                data["sz_index"]["change_pct"] = pct
-                            if isinstance(item.get("amount"), (int, float)):
-                                sz_amt = float(item["amount"])
-                        elif code == "sz399006":
-                            if price is not None:
-                                data["cy_index"]["close"] = float(price)
-                            if pct is not None:
-                                data["cy_index"]["change_pct"] = pct
-                    if sh_amt is not None and sz_amt is not None and (sh_amt + sz_amt) > 0:
-                        data["turnover_total"] = f"{(sh_amt + sz_amt) / 1e12:.2f} 万亿"
+                    bar = fut.result()
+                    if bar:
+                        if bar.get("close") is not None:
+                            data[key]["close"] = float(bar["close"])
+                        if bar.get("change_pct") is not None:
+                            data[key]["change_pct"] = _fmt_pct(bar["change_pct"])
+                        if key == "sh_index":
+                            if bar.get("high") is not None:
+                                data["sh_index"]["high"] = float(bar["high"])
+                            if bar.get("low") is not None:
+                                data["sh_index"]["low"] = float(bar["low"])
+                            if bar.get("change") is not None:
+                                data["sh_index"]["change"] = float(bar["change"])
                 except Exception as exc:
-                    errors.append(f"quote parse: {exc}")
-            else:
-                errors.append(f"quote rc={res.returncode}: {(res.stderr or '').strip()}")
+                    errors.append(f"kline({sym}): {exc}")
 
-        # 3. 当日尝试从 westock 获取市场概览（历史日期不混用当日概览）
-        if is_today:
-            res_ov = subprocess.run(
-                [*cli_prefix, "westock", "market-overview"],
-                capture_output=True, text=True, timeout=15, check=False,
-            )
-            if res_ov.returncode == 0 and "两市成交额" in res_ov.stdout:
-                for line in res_ov.stdout.splitlines():
-                    if "两市成交额" in line and "：" in line:
-                        data["turnover_total"] = line.split("：", 1)[1].split("（")[0].strip()
-                        break
+            # 2. 当日通过 quote 实时获取三大指数及成交额
+            if quote_fut is not None:
+                res = quote_fut.result()
+                if res.returncode == 0:
+                    try:
+                        quotes = _unwrap_quotes(json.loads(res.stdout))
+                        sh_amt, sz_amt = None, None
+                        for item in quotes:
+                            code = item.get("symbol") or item.get("code")
+                            price = item.get("price")
+                            pct = _fmt_pct(item.get("change_pct") if item.get("change_pct") is not None else item.get("change_percent"))
+                            if code == "sh000001":
+                                if price is not None:
+                                    data["sh_index"]["close"] = float(price)
+                                if item.get("change") is not None:
+                                    data["sh_index"]["change"] = float(item["change"])
+                                if pct is not None:
+                                    data["sh_index"]["change_pct"] = pct
+                                if item.get("high") is not None:
+                                    data["sh_index"]["high"] = float(item["high"])
+                                if item.get("low") is not None:
+                                    data["sh_index"]["low"] = float(item["low"])
+                                if isinstance(item.get("amount"), (int, float)):
+                                    sh_amt = float(item["amount"])
+                            elif code == "sz399001":
+                                if price is not None:
+                                    data["sz_index"]["close"] = float(price)
+                                if pct is not None:
+                                    data["sz_index"]["change_pct"] = pct
+                                if isinstance(item.get("amount"), (int, float)):
+                                    sz_amt = float(item["amount"])
+                            elif code == "sz399006":
+                                if price is not None:
+                                    data["cy_index"]["close"] = float(price)
+                                if pct is not None:
+                                    data["cy_index"]["change_pct"] = pct
+                        if sh_amt is not None and sz_amt is not None and (sh_amt + sz_amt) > 0:
+                            data["turnover_total"] = f"{(sh_amt + sz_amt) / 1e12:.2f} 万亿"
+                    except Exception as exc:
+                        errors.append(f"quote parse: {exc}")
+                else:
+                    errors.append(f"quote rc={res.returncode}: {(res.stderr or '').strip()}")
+
+            # 3. 当日尝试从 westock 获取市场概览（历史日期不混用当日概览）
+            if ov_fut is not None:
+                res_ov = ov_fut.result()
+                if res_ov.returncode == 0 and "两市成交额" in res_ov.stdout:
+                    for line in res_ov.stdout.splitlines():
+                        if "两市成交额" in line and "：" in line:
+                            data["turnover_total"] = line.split("：", 1)[1].split("（")[0].strip()
+                            break
     except Exception as exc:
         errors.append(str(exc))
 

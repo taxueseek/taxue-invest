@@ -332,6 +332,116 @@ def test_filing_search_slices_hits_and_pairs_dates(monkeypatch) -> None:
     assert "startdt=2001-01-01" in seen["url"] and "enddt=2025-12-31" in seen["url"]
 
 
+def test_market_filing_scan_dedupes_sorts_and_omits_ciks(monkeypatch) -> None:
+    """无代码全市场扫描：不传 ciks、按 (cik, accession) 去重、按申报日倒序。"""
+    seen = {}
+
+    def _fake_cached(name, url, ttl_hours):
+        seen["url"] = url
+        return {
+            "hits": {
+                "total": {"value": 4},
+                "hits": [
+                    # 同一份申报的两个附件，必须去重为 1 份
+                    {"_id": "0001-26-000001:ex99a.htm",
+                     "_source": {"form": "SC TO-I", "file_type": "EX-99.A",
+                                 "file_date": "2026-09-01", "ciks": ["0001000001"],
+                                 "display_names": ["Alpha Corp (CIK 0001000001)"]}},
+                    {"_id": "0001-26-000001:ex99b.htm",
+                     "_source": {"form": "SC TO-I", "file_type": "EX-99.B",
+                                 "file_date": "2026-09-01", "ciks": ["0001000001"],
+                                 "display_names": ["Alpha Corp (CIK 0001000001)"]}},
+                    # 更新日期的另一公司必须排到第一
+                    {"_id": "0002-26-000009:offer.htm",
+                     "_source": {"form": "SC TO-I", "file_type": "SC TO-I",
+                                 "file_date": "2026-12-18", "ciks": ["0002000002"],
+                                 "display_names": ["Beta Fund (CIK 0002000002)"]}},
+                    {"_id": "0003-26-000005:s4.htm",
+                     "_source": {"form": "S-4", "file_type": "S-4",
+                                 "file_date": "2026-10-15", "ciks": ["0003000003"],
+                                 "display_names": ["Gamma Inc (CIK 0003000003)"]}},
+                ],
+            }
+        }
+
+    monkeypatch.setattr(sec, "_cached_json", _fake_cached)
+    monkeypatch.setattr(sec, "_snippet_for", lambda url, terms: "odd lot priority < 100 shares")
+
+    res = sec.market_filing_scan(preset="odd-lot", days=90, limit=2)
+    assert res["ok"] is True
+    assert res["kind"] == "market_scan"
+    assert "ciks=" not in seen["url"], "全市场扫描不得带 ciks 过滤"
+    assert "dateRange=custom" in seen["url"]
+    assert "SC+TO-I" in seen["url"]
+    data = res["data"]
+    assert data["total_hits"] == 4
+    assert data["deduped_hits"] == 3, "同申报双附件应去重为 3 份"
+    assert data["returned"] == 2
+    assert [r["filing_date"] for r in data["results"]] == ["2026-12-18", "2026-10-15"]
+    assert data["results"][0]["display_name"] == "Beta Fund (CIK 0002000002)"
+    assert data["results"][0]["snippet"] == "odd lot priority < 100 shares"
+    assert sec._query_terms('"odd lot" "100 shares"') == ["odd lot", "100 shares"]
+
+
+def test_market_filing_scan_rejects_bad_inputs() -> None:
+    """未知预设与空自定义查询必须 fail-fast 并返回标准失败信封。"""
+    bad = sec.market_filing_scan(preset="not-a-preset")
+    assert bad["ok"] is False and bad["kind"] == "market_scan"
+    assert "未知扫描预设" in (bad["error"] or "")
+
+    empty = sec.market_filing_scan(preset="custom", query="")
+    assert empty["ok"] is False and empty["kind"] == "market_scan"
+    assert "检索词为空" in (empty["error"] or "")
+
+
+def test_cmd_sec_scan_guards_and_list(capsys) -> None:
+    """cmd_sec 对 --scan 的参数互斥与 list 离线自检。"""
+    import cmd_sec
+
+    # 无 ticker 且无 --scan 必须报错
+    assert cmd_sec.run("") == 1
+    assert "需要提供美股代码" in capsys.readouterr().err
+
+    # --scan 与 ticker 互斥
+    assert cmd_sec.run("AAPL", scan="odd-lot") == 1
+    assert "不能同时传" in capsys.readouterr().err
+
+    # 命名预设与 --search 互斥
+    assert cmd_sec.run("", scan="odd-lot", search="foo") == 1
+    assert "已自带检索词" in capsys.readouterr().err
+
+    # --scan list 零联网列出全部预设
+    assert cmd_sec.run("", scan="list", as_json=True) == 0
+    out = capsys.readouterr().out
+    assert "odd-lot" in out and "merger" in out and "spinoff" in out and "going-private" in out
+
+
+def test_http_json_whitelists_efts_host(monkeypatch) -> None:
+    """回归守卫：_http_json 必须放行 efts.sec.gov，否则 --search / --scan 实网必炸。"""
+    import io
+
+    seen_hosts = {}
+
+    class _FakeResp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def read(self):
+            return io.BytesIO(b'{"hits": {"total": {"value": 0}, "hits": []}}').read()
+
+    def _fake_open(req, timeout, allowed_host=None):
+        seen_hosts["allowed"] = allowed_host
+        return _FakeResp()
+
+    monkeypatch.setattr(sec, "guarded_open", _fake_open)
+    data = sec._http_json("https://efts.sec.gov/LATEST/search-index?q=test")
+    assert data["hits"]["total"]["value"] == 0
+    assert "efts.sec.gov" in seen_hosts["allowed"]
+
+
 @pytest.mark.live
 def test_fundamentals_live_smoke() -> None:
     """联网冒烟：网络不可用/被限流时跳过；解析类错误必须暴露。"""

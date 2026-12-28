@@ -7,7 +7,6 @@ description: |
   触发（可转债）：「可转债」「转股价值」「溢价率」「债底」「下修」
   触发（商品）：「黄金」「白银」「原油」「大宗商品」「黄金能配吗」
   触发（REITs）：「REIT」「公募REIT」「分派率」「底层资产」
-disable-model-invocation: true
 ---
 
 # invest-asset：单品种资产分析
@@ -38,14 +37,7 @@ disable-model-invocation: true
 - 信用债：看发行人财务、区域财政（城投）、行业景气（产业债）
 - 利差分析：品种利差、期限利差、评级利差、信用利差走势与分位
 
-**数据获取**：
-```bash
-# <mx-data> = mx-data 技能安装目录（与本技能同批安装，路径随安装器而定）
-python3 <mx-data>/scripts/get_data.py --type bond --code <代码> --metrics ["yield","duration","spread"]
-python3 <mx-data>/scripts/get_data.py --type spread --metrics ["credit_spread","term_spread","rating_spread"]
-```
-
-**输出模板**：`mx-templates/bond_onepager.md` 或 `mx-templates/credit_spread.md`
+**数据获取**：`invest-cli intent deep bond <代码> --json`（高档报告按需用 `mx-templates/bond_onepager.md` 或 `mx-templates/credit_spread.md`）。
 
 ### 可转债
 
@@ -61,9 +53,9 @@ python3 <mx-data>/scripts/get_data.py --type spread --metrics ["credit_spread","
 **关键指标**：实际利率（黄金）、供需平衡（原油）、美元指数、通胀预期
 
 **分析要点**：
-- 黄金：实际利率下行 + 避险需求 → 配置价值
-- 原油：OPEC+ 供给 + 全球需求 + 库存周期
-- 白银：工业属性 + 金银比
+- 黄金：实际利率下行 + 避险需求 → 配置价值；取数：`invest-cli intent deep commodity gold --json`
+- 原油：OPEC+ 供给 + 全球需求 + 库存周期；取数：`invest-cli intent deep commodity oil --json`
+- 白银：工业属性 + 金银比；取数：`invest-cli intent deep commodity silver --json`
 
 ### 公募 REITs
 
@@ -73,6 +65,18 @@ python3 <mx-data>/scripts/get_data.py --type spread --metrics ["credit_spread","
 - 底层资产：高速公路/产业园/仓储/保租房/能源
 - 现金流稳定性：租约结构、承租人集中度
 - 估值：P/FFO、Cap Rate 对比
+
+## 资产细则（按需读取，不预读）
+
+四类资产的专属三关、指标表与一票否决在 `references/` 下，按标的类型只读对应一份：
+
+| 资产 | 细则文件 |
+|------|------|
+| 债券（利率债/信用债） | `references/asset-bond.md` |
+| 可转债 | `references/asset-convertible.md` |
+| 大宗商品（原油/铜等） | `references/asset-commodity.md` |
+| 黄金（十维度） | `references/commodity-gold.md` |
+| 公募 REITs | `references/asset-reit.md` |
 
 ## 核心原则
 

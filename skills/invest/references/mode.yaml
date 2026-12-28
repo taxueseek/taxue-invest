@@ -4,6 +4,8 @@
 mode: low
 
 # 档位行为说明（供 agent 读取）
+# 注意：本文件为约定层，没有代码读取或强制执行——max_fetches 由 agent 自觉遵守，
+# 不由 invest-cli 拦截。需要硬拦截时改走代码（cmd_intent/route 计数），不在本次瘦身范围。
 levels:
   low:
     max_fetches: 2

@@ -29,7 +29,7 @@ ROUTES: dict[str, dict] = {
         "stock_a_hk": lambda p: ("stock_deep", p, None),
         "us": lambda p: ("yfinance", p, None),
         "bond": lambda p: ("bond_deep", p, None),
-        "commodity": lambda p: ("ttskill_scene", "TTFUND_GOLD_INFO", {"query_scope": "gold"}),
+        "commodity": lambda p: ("commodity_deep", p, None),
     },
     "screen": {
         # v3.8（MECE 定编）：基金筛选以 sfg 多因子筛选为主路，盈米 SearchFunds 退居兜底。
@@ -473,6 +473,75 @@ def _portfolio_with_fallback(value: str) -> dict:
     return yingmi_src.call("DiagnoseFundPortfolio", params=_portfolio_params(t))
 
 
+_COMMODITY_YF_SYMBOLS: tuple[tuple[tuple[str, ...], str, str], ...] = (
+    (("白银", "silver", "ag"), "SI=F", "COMEX 白银期货"),
+    (("原油", "石油", "oil", "crude", "wti"), "CL=F", "WTI 原油期货"),
+    (("布伦特", "brent"), "BZ=F", "布伦特原油期货"),
+    (("铜", "copper"), "HG=F", "COMEX 铜期货"),
+    (("黄金", "金", "gold", "au", "commodity", ""), "GC=F", "COMEX 黄金期货"),
+)
+
+
+def _commodity_symbol(target: str) -> tuple[str, str]:
+    t = (target or "").strip().lower()
+    for keys, sym, label in _COMMODITY_YF_SYMBOLS:
+        if any(k and k in t for k in keys):
+            return sym, label
+    return "GC=F", "COMEX 黄金期货"
+
+
+def _commodity_with_fallback(target: str) -> dict:
+    """商品深取：ttskill（若可用且为黄金）→ yfinance 期货快照 → argo 检索。"""
+    from sources import argo as argo_src, load_registry
+    from sources.registry import detect as detect_conf
+
+    errors: list[str] = []
+    registry = load_registry()
+    sym, label = _commodity_symbol(target)
+
+    if sym == "GC=F":
+        tts_conf = registry.get("ttskill")
+        if tts_conf and detect_conf(tts_conf)[0]:
+            try:
+                from sources.ttskill import invoke_scene as tts_scene
+
+                res = tts_scene("TTFUND_GOLD_INFO", {"query_scope": "gold"})
+                if res.get("ok"):
+                    return res
+                errors.append(f"ttskill: {res.get('error')}")
+            except Exception as e:
+                errors.append(f"ttskill: {e}")
+        else:
+            errors.append("ttskill: 不可用或登录已过期")
+
+    yf_conf = registry.get("yfinance")
+    if yf_conf and detect_conf(yf_conf)[0]:
+        try:
+            from sources import yfinance as yf_src
+
+            res_yf = yf_src.us(sym)
+            if res_yf.get("ok"):
+                data = dict(res_yf.get("data") or {})
+                data.setdefault("commodity_label", label)
+                data.setdefault("symbol", sym)
+                out = {**res_yf, "kind": "commodity", "data": data}
+                if errors:
+                    out["fallback_from"] = "ttskill"
+                    out["fallback_error"] = "; ".join(errors)
+                return out
+            errors.append(f"yfinance({sym}): {res_yf.get('error')}")
+        except Exception as e:
+            errors.append(f"yfinance({sym}): {e}")
+
+    res_argo = argo_src.search(f"{target or '黄金'} 大宗商品 实时行情 供需", engine="eastmoney")
+    if res_argo.get("ok"):
+        if errors:
+            res_argo = {**res_argo, "fallback_from": "ttskill", "fallback_error": "; ".join(errors)}
+        return res_argo
+    errors.append(f"argo: {res_argo.get('error')}")
+    return {"source": "commodity", "kind": "commodity", "ok": False, "data": None, "error": "; ".join(errors)}
+
+
 def _bond_with_fallback(target: str) -> dict:
     """债券深取：Wind bond_data 主路 → mxds 债券自然语言兜底（无 Wind Key 时不再硬死）。"""
     from sources import load_registry, wind as wind_src
@@ -513,6 +582,19 @@ _US_MACRO_HINTS = (
 )
 
 
+_CRYPTO_MACRO_HINTS = (
+    "比特币", "BTC", "加密", "CRYPTO", "稳定币", "DEFILLAMA", "MVRV", "链上",
+)
+
+
+def _is_crypto_macro(query: str) -> bool:
+    q = (query or "").strip()
+    if not q:
+        return False
+    qu = q.upper()
+    return any(k in qu for k in _CRYPTO_MACRO_HINTS)
+
+
 def _is_cn_macro(query: str) -> bool:
     """按地区分流宏观查询，避免美国流动性失败兜底到中国统计局的口径错配。"""
     q = (query or "").strip()
@@ -524,17 +606,61 @@ def _is_cn_macro(query: str) -> bool:
     return any(k in qu for k in _CN_MACRO_HINTS)
 
 
+# argo 引擎提示：按查询关键词选引擎（只是提示，引擎是否可用仍由 argo 裁决）。
+# 2026-12-27 实测这些引擎均在 argo 引擎清单内且真实查询有结果；不维护白名单。
+_ARGO_MACRO_ENGINE_HINTS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("cfets", ("人民币", "汇率", "中间价", "CFETS", "SHIBOR", "DR007", "LPR", "中债", "中国国债")),
+    ("shfe", ("铜", "黄金", "白银", "原油", "期货", "上期所", "SHFE", "商品")),
+    ("polymarket", ("预测市场", "概率", "POLYMARKET", "降息", "加息", "衰退")),
+    ("defillama", ("稳定币", "DEFILLAMA", "TVL", "链上")),
+    ("coingecko", ("比特币", "BTC", "加密", "CRYPTO", "MVRV")),
+    ("finviz", ("美股估值", "FINVIZ", "标普", "市盈率", "情绪")),
+    ("worldbank", ("世界银行", "WORLD BANK", "全球", "人均 GDP")),
+)
+
+
+def _argo_macro_engine(query: str, default: str) -> str:
+    """按查询关键词选 argo 引擎；无命中时用该地区默认引擎。"""
+    qu = (query or "").upper()
+    for engine, keywords in _ARGO_MACRO_ENGINE_HINTS:
+        if any(k in qu for k in keywords):
+            return engine
+    return default
+
+
 def _macro_pipeline(query: str) -> dict:
-    """宏观分流：中国宏观走 ttskill(cn) → argo(nbs_stats)；美国/流动性走 FRED → ttskill(us) → argo(macro)。"""
-    from sources import argo as argo_src, fred as fred_src, load_registry
+    """宏观分流：加密流动性走 DefiLlama → argo；中国宏观走免 Key 中国宏观结构化（9 类指标 + 10Y 国债）→ ttskill → argo；美国/流动性走 FRED → ttskill → argo。
+
+    按分支懒调 detect()，并遵守 INVEST_CLI_DISABLE_SOURCES 停用集（与 route.py 同一原语）。
+    argo 兜底按查询关键词选引擎（见 _ARGO_MACRO_ENGINE_HINTS），无命中时用地区默认引擎。
+    """
+    from sources import argo as argo_src, china_macro, fred as fred_src, load_registry, open_macro
     from sources.registry import detect as detect_conf
+    from sources.route import disabled_sources
 
     registry = load_registry()
-    tts_conf = registry.get("ttskill")
-    tts_ready = bool(tts_conf and detect_conf(tts_conf)[0])
+    disabled = disabled_sources()
+
+    def _ready(source_id: str) -> bool:
+        if source_id in disabled:
+            return False
+        conf = registry.get(source_id)
+        return bool(conf and detect_conf(conf)[0])
+
+    if _is_crypto_macro(query):
+        if _ready("open_macro"):
+            res_crypto = open_macro.crypto_liquidity()
+            if res_crypto.get("ok"):
+                return res_crypto
+        return argo_src.search(query or "bitcoin stablecoin liquidity MVRV",
+                               engine=_argo_macro_engine(query, "defillama"))
 
     if _is_cn_macro(query):
-        if tts_ready:
+        if _ready("china_macro"):
+            res_cn = china_macro.cn_macro()
+            if res_cn.get("ok"):
+                return res_cn
+        if _ready("ttskill"):
             try:
                 from sources.ttskill import invoke_scene as tts_scene
 
@@ -543,12 +669,15 @@ def _macro_pipeline(query: str) -> dict:
                     return res
             except Exception:
                 pass
-        return argo_src.search(query or "中国 宏观经济 数据 指标", engine="nbs_stats")
+        return argo_src.search(query or "中国 宏观经济 数据 指标",
+                               engine=_argo_macro_engine(query, "nbs_stats"))
 
-    res = fred_src.liquidity()
-    if res.get("ok") and (res.get("data") or {}).get("net_liquidity"):
-        return res
-    if tts_ready:
+    if "fred" not in disabled:
+        res = fred_src.liquidity()
+        # 显式判断 is not None，避免 0.0 被误判为缺失而触发降级。
+        if res.get("ok") and (res.get("data") or {}).get("net_liquidity") is not None:
+            return res
+    if _ready("ttskill"):
         try:
             from sources.ttskill import invoke_scene as tts_scene
 
@@ -557,7 +686,8 @@ def _macro_pipeline(query: str) -> dict:
                 return {**res_tts, "fallback_from": "fred"}
         except Exception:
             pass
-    return argo_src.search(query or "Federal Reserve net liquidity SOFR TGA ON RRP", engine="macro")
+    return argo_src.search(query or "Federal Reserve net liquidity SOFR TGA ON RRP",
+                           engine=_argo_macro_engine(query, "eastmoney"))
 
 
 def run(scene: str, value: str, as_json: bool = False) -> int:
@@ -591,6 +721,8 @@ def run(scene: str, value: str, as_json: bool = False) -> int:
         res = _portfolio_with_fallback(route[1])
     elif kind == "bond_deep":
         res = _bond_with_fallback(route[1])
+    elif kind == "commodity_deep":
+        res = _commodity_with_fallback(route[1])
     elif kind == "present_html":
         # 本地渲染 HTML → 终端摘要；外发 PDF 交给用户，不依赖不存在的 Wind 渲染工具
         from cmd_present import render_html_summary

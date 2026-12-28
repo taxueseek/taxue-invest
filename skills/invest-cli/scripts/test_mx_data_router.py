@@ -57,9 +57,32 @@ def test_looks_like_us_ticker(value: str, expected: bool) -> None:
     ("AAPL", "", "", "stock_us"),
     ("茅台 ROE", "", "", "stock_a"),
     ("", "fund", "005827", "fund"),
+    # 2026-12-16：盘中微观结构场景（盘口/逐笔/资金流/两融/分红）
+    ("601398 盘口", "", "", "intraday"),
+    ("招商银行 主力资金流", "", "", "intraday"),
+    ("两融数据", "", "", "intraday"),
+    ("茅台 分红", "", "", "intraday"),
+    ("基金 分红", "", "", "fund"),
+    ("", "intraday", "600519", "intraday"),
 ])
 def test_detect_scenario(query: str, type_: str, code: str, expected: str) -> None:
     assert detect_scenario(query, type_, code=code) == expected
+
+
+def test_get_data_intraday_extracts_code_and_uses_subprocess(monkeypatch) -> None:
+    """「601398 盘口」→ intraday 600519 形状；不进 route.fetch（route_kind=None）。"""
+    captured = {}
+
+    def fake_subprocess(argv):
+        captured["argv"] = argv
+        return {"status": "ok", "snapshot": {"ok": True}}
+
+    monkeypatch.setattr(get_data, "_fetch_subprocess", fake_subprocess)
+    out = get_data.get_data(query_str="601398 盘口")
+    assert out["scenario"] == "intraday"
+    assert captured["argv"] == ["intraday", "601398", "--json"]
+    assert out["command"] == "invest-cli intraday 601398 --json"
+    assert out["via"] == "subprocess"
 
 
 def test_get_data_routes_us_without_explicit_type(monkeypatch) -> None:
@@ -120,7 +143,7 @@ def test_scenario_table_is_single_source() -> None:
                 f"{key} 的 argv 缺参数占位：{conf['argv']}")
         # argv 的静态部分（去掉占位）必须是真实子命令
         static = [t for t in conf["argv"] if not t.startswith("<")]
-        assert static[0] in ("stock", "us", "fund", "intent", "info"), (
+        assert static[0] in ("stock", "us", "fund", "intent", "info", "bundle", "intraday"), (
             f"{key} 的子命令不在白名单：{static}")
         assert conf["route_kind"] is None or isinstance(conf["route_kind"], tuple)
 
@@ -143,7 +166,7 @@ def test_scenario_route_kind_matches_detect() -> None:
         key = detect_scenario(query, type_, code=code)
         assert key in SCENARIO_COMMANDS, f"detect_scenario 产出了表外 key：{key}"
         assert scenario_route_kind(key) is not None or key in (
-            "bond", "news", "macro"), f"{key} 的 route_kind 与场景语义不符"
+            "bond", "news", "macro", "enterprise", "industry"), f"{key} 的 route_kind 与场景语义不符"
 
 
 def test_fetch_subprocess_passes_argv_without_resplitting(monkeypatch) -> None:

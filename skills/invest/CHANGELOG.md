@@ -5,6 +5,32 @@
 > `scripts/publish-public.sh` 同步时带上，不再单独维护。
 > （2026-10-25 起生效；此前三处各记各的，v2.9/v3.0/v3.1 三个数并存。）
 
+## v3.4.0（2026-12-27 · 方案 B：确定性计算引擎 + 中国宏观免 Key 源 + SEC 全市场扫描 + 委托单契约 + 加载瘦身）
+
+相对 v3.3.0 的增量（2026-12-04 → 12-27，共 9 个提交）：
+
+- **新增 `invest-cli calc` 确定性排雷与估值**：F-Score / 杜邦 / ROIC / Reverse DCF / 组合风险，`calc_engine.py` + `cmd_calc.py`（约 670 行），把「算得出来的数」从 LLM 口算挪回代码。
+- **新增 `invest-cli bundle` 多源并发聚合**：单进程并发聚合企业/行业/个股/基金/宏观多槽位数据，替代多次串行调用。
+- **新增 `china_macro` 中国宏观结构化源（免 Key）**：东财数据中心取 GDP / CPI / PPI / PMI / M2 / 工业增加值 / 固投 / 社零 + 中债 10Y 国债收益率曲线，央行官网统计表取社融存量/增量；9 类指标各最近 6 期，6h 缓存且只缓存成功结果；`intent macro` 中国分支改为 china_macro 优先，ttskill 与 argo nbs_stats 降为兜底。
+- **FRED 宏观序列扩至 14 条**：按流动性、收益率曲线、信用利差、货币供应、通胀、就业、美元指数 7 个维度分组，`liquidity()` 新增 `groups` 字段；修复 argo 兜底引擎提示（不再传无效引擎 `macro`）。
+- **新增 `open_macro` 免 Key 宏观转债源**：收窄为可转债与加密流动性，与 china_macro 分工。
+- **SEC 无代码全市场公告扫描 + 错配六问证伪**：`sec_edgar.py` 扩全市场公告扫描；`invest-discuss` 新增 `references/mispricing-falsification.md`（错配六问证伪）。
+- **AI 投研委托单契约**：四份弱描述补「工种 / 何时不用我 / 与最近邻区别」；根 `invest` 加观点题降级、模糊词反向提问与统一收尾契约（未提及、标源、末尾三问）；新增 `skills/invest/references/delegation-book.md`（红旗体检、逻辑 X 光、单基锻体调用卡）；深度模式与分析师写作原则加「框架稿先行」。盲测路由 7/8→8/8、产出评分 2→8。
+- **三层加载瘦身**：`invest-cli/SKILL.md` −329 行、`mx-mcp-install/SKILL.md` −779 行、`docs/data-sources.md` −222 行，净删约 1100 行；商品降级链、指令去重；新增 `mx-templates/{allocation_plan,fund_pool_report,risk_diagnosis}.md` 与 `invest-fund/references/manager-and-rotation.md`。
+- **悬空指针与守卫**：修 analyst 四文件死指针、补 `enterprise/deep-checklists`、`discuss` 加不替决策护栏、DSH README 子命令数 24→27、README 方法论计数 11→10、`check.py` 增 doctor symlinks 门禁。
+- **性能与真值**：并发中国宏观、FRED cosd 与单条缓存、`_http` 复用、真值与账本盲区修复；argo 适配器优先用 argo 自带 `.venv` 并用 `--` 隔离横杠开头查询。
+- **测试**：新增 `test_intraday.py`、`test_bundle_and_fixes.py`、`test_sec_edgar.py`、`test_calc_and_open_macro.py`、`test_china_macro.py`、`test_fred.py`；`check.py` 全绿（840 passed + 30 DSH 插件测试）。
+
+## v3.3.0（2026-12-16 · 方案 B：吸收盘中微观结构与东财直连 DTO）
+
+- **新增 `invest-cli intraday <代码>`**：统一信封 `{ok, source, as_of, volume_unit, data, error, meta}`，按区块返回 `order_book`（五档盘口）/ `ticks`（逐笔成交）/ `minute_flow`（分钟资金流）/ `daily_flow`（日度资金流）/ `margin`（两融）/ `dividend`（个股与 ETF/基金分红）；默认三块盘中数据，`--sections` 选区，`--sections all` 全取。
+- **修复对照实测的 cn-market-data 缺陷**：盘口复用腾讯 qt 同一响应下标 9..28（不新增请求、不丢盘口）；逐笔从分页端点**末页倒取**最新成交（旧实现固定 p=0 拿到的是开盘最早 70 笔）；挂单/分笔量统一「手 ×100 → 股」并在信封声明 `volume_unit`，来源写入每块 `source`；无静默换源或口径漂移。
+- **类型化 DTO + 降级链**：盘口/逐笔=腾讯免鉴权；分钟资金流=东财 push2 免 key；日度资金流/两融/分红=东财免 key 优先 → westock 兜底并把 markdown 解析成同一 DTO（`fallback_from`/`fallback_error` 留痕）；东财+westock 双源失败时 error 同时保留两边原因；markdown 只做终端渲染，JSON 恒为 DTO。
+- **错误语义与缓存**：无效代码（非沪深 A 股/ETF）不发任何网络请求；空数据 ok=true + 空列表 + note；任一区块失败顶层 ok=false（rc=1）但成功区块仍保留在 data；短 TTL 缓存（盘口 3s / 逐笔 5s / 分钟资金 15s / 日度与两融 300s / 分红 3600s，仅缓存成功）。
+- **修正 westock 空标题假成功**：`westock dividend sh515080` 只回 `#### sh515080` 却 ok=true，现判失败（全部非空行都是 markdown 标题即空壳；events/buyback/macro list 等带正文的真实输出不受影响）。
+- **契约与文档同步**：`command_registry.py` 新增 `intraday`（DSH 插件产物同步）；`data-sources.yaml` 登记 tencent `order_book,ticks` 与 eastmoney `minute_flow,daily_flow,margin,dividend`；`capabilities` 速查与 westock 收敛标注、`mx-data` `intraday` 场景映射、`invest-cli/SKILL.md` 索引、`commands-detail.md`、`docs/data-sources.md` 全部同步。
+- **测试**：新增 `test_intraday.py` 离线 fixture 单测（解析器锁定 + 末页倒取 + 降级与错误语义 + 无效代码零网络 + westock 空标题回归）与 `test_intraday_live.py` live 冒烟（`pytest -m live`）；`test_westock_source.py` 补空标题用例；`check.py` 全绿。
+
 ## v3.2.2（2026-11-21 · 公开合版发布：金融口径收口 + sfg/htbr 接入 + 单源治理 + 验收自动化）
 
 面向公开仓 `v3.1 → v3.2.2` 的对外合版发布（汇总内部迭代 v3.2–v3.8.2 全部已落地已验证改动）。**相对 v3.1 改进与新增：**

@@ -30,20 +30,19 @@ description: |
 | 12 | 司法风险 | 诉讼、仲裁、行政处罚 |
 | 13 | 科创能力 | 专利、研发投入、科技称号（如适用） |
 | 14 | 重点关注 | 核心风险点与亮点 |
-| 15 | 综合结论 | 整体评估与投资建议 |
+| 15 | 综合结论 | 整体评估与核心风险结论（不替决策） |
 
 ## 数据获取
 
-**统一走 mx-data 数据层**：
+**直调 `invest-cli bundle`**（单次进程并发拉取基本面快照 + 十大股东 + 公告列表）：
 
 ```bash
-# <mx-data> = mx-data 技能安装目录（与本技能同批安装，路径随安装器而定）
-python3 <mx-data>/scripts/get_data.py --type enterprise --code <代码> --metrics ["revenue","profit","debt_ratio","rating"]
+invest-cli bundle enterprise <代码> --json
 ```
 
 ## 输出模板
 
-`mx-templates/enterprise_15.md`
+低/中档直接输出核心结论；高档按需读取 `mx-templates/enterprise_15.md`（深度排雷、治理资本配置、估值口径与投资逻辑五问见按需参考 `references/deep-checklists.md`）。
 
 ## 核心原则
 

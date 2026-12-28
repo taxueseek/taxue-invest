@@ -110,19 +110,51 @@ def _notice_via_argo(code: str, limit: int) -> dict:
     return {"source": "argo", "kind": "cn_notice", "ok": True, "data": data, "error": None}
 
 
-def run(action: str, targets: list[str], as_json: bool = False, search: str = "",
-        notice_type: str = "", limit: int = 0, offset: int = 0) -> int:
-    from sources import argo as argo_src
+def fetch_action(action: str, target: str, limit: int = 5, offset: int = 0, notice_type: str = "") -> dict:
+    """进程内结构化调用单个 cn 子动作（复用缓存与 argo 降级，供 bundle 等调用方使用）。"""
     from sources import westock
 
     if action not in _SPECS:
-        print(f"未知子命令: {action}（可选: {'/'.join(_SPECS)}）", file=sys.stderr)
+        return {"source": "westock", "kind": f"cn_{action}", "ok": False, "data": None,
+                "error": f"未知子命令: {action}"}
+    codes = westock.normalize_codes((target or "").strip())
+    if not codes:
+        return {"source": "westock", "kind": _SPECS[action][1], "ok": False, "data": None,
+                "error": f"cn {action} 需要标的代码"}
+    args = list(_SPECS[action][0]) + [codes]
+    if action == "notice" and notice_type:
+        args += ["--type", str(notice_type)]
+    if action in ("notice", "report") and limit:
+        args += ["--limit", str(limit)]
+    if action in ("notice", "report") and offset:
+        args += ["--offset", str(offset)]
+    res = _westock_envelope_cached(action, args, codes, notice_type, limit, offset)
+    if not res.get("ok") and action == "notice" and not notice_type:
+        fb = _notice_via_argo(codes.split(",")[0], limit)
+        if fb.get("ok"):
+            return fb
+    return res
+
+
+def run(action: str, targets: list[str], as_json: bool = False, search: str = "",
+        notice_type: str = "", limit: int = 0, offset: int = 0,
+        max_price: float | None = None, max_premium: float | None = None,
+        sort: str = "double_low") -> int:
+    from sources import argo as argo_src
+    from sources import open_macro, westock
+
+    if action not in _SPECS and action != "cb":
+        print(f"未知子命令: {action}（可选: {'/'.join(_SPECS)}/cb）", file=sys.stderr)
         return 1
     if limit < 0 or offset < 0:
         print("错误: --limit/--offset 不能为负", file=sys.stderr)
         return 1
 
-    if action == "notice" and search.strip():
+    if action == "cb":
+        res = open_macro.cb_screen(
+            limit=limit or 20, max_price=max_price, max_premium=max_premium, sort=sort,
+        )
+    elif action == "notice" and search.strip():
         res = argo_src.search(search.strip(), engine="cninfo", limit=limit or 10)
         if res.get("ok"):
             res = {"source": "argo", "kind": "cn_notice_search", "ok": True,
@@ -160,6 +192,24 @@ def run(action: str, targets: list[str], as_json: bool = False, search: str = ""
 
 
 def _format_terminal(action: str, kind: str, data: dict) -> str:
+    if kind == "cn_cb":
+        lines = [
+            f"  可转债双低筛选（排序：{data.get('sort')}，在市 {data.get('total_listed')} 只，"
+            f"符合 {data.get('matched')} 只，展示 {data.get('returned')} 只）",
+            "  " + "-" * 72,
+            f"  {'代码':<8}{'名称':<10}{'现价':>8}{'涨跌%':>8}{'溢价率%':>9}{'双低':>8}{'转股价值':>9}  正股",
+        ]
+        for r in data.get("results") or []:
+            chg = f"{r['change_pct']:+.2f}" if r.get("change_pct") is not None else "-"
+            prem = f"{r['premium_pct']:.2f}" if r.get("premium_pct") is not None else "-"
+            dlow = f"{r['double_low']:.2f}" if r.get("double_low") is not None else "-"
+            cv = f"{r['convert_value']:.2f}" if r.get("convert_value") is not None else "-"
+            stock = f"{r.get('stock_name') or ''}({r.get('stock_code') or ''})"
+            lines.append(
+                f"  {r['code']:<8}{r['name']:<10}{r['price']:>8.2f}{chg:>8}{prem:>9}{dlow:>8}{cv:>9}  {stock}"
+            )
+        lines.append(f"\n  说明：{data.get('note', '')}")
+        return "\n".join(lines)
     if kind == "cn_notice_search":
         lines = [f"  巨潮公告检索（cninfo）· {data.get('query')}"]
         for r in data.get("results") or []:

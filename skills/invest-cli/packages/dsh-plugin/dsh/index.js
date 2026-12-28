@@ -188,10 +188,11 @@ export function pickTimeout(command, config = {}) {
   return Number.isFinite(base) && base > 0 ? base : DEFAULTS.timeoutMs
 }
 
-export function sanitizeArgs(raw = []) {
+export function sanitizeArgs(raw = [], maxArgs = DEFAULTS.maxArgs) {
   if (!Array.isArray(raw)) throw new TypeError('invest args must be an array of strings')
-  if (raw.length > DEFAULTS.maxArgs) {
-    throw new Error(`too many args: ${raw.length} > ${DEFAULTS.maxArgs}`)
+  const limit = Number.isFinite(maxArgs) && maxArgs > 0 ? maxArgs : DEFAULTS.maxArgs
+  if (raw.length > limit) {
+    throw new Error(`too many args: ${raw.length} > ${limit}`)
   }
   const cleaned = []
   for (const item of raw) {
@@ -212,8 +213,8 @@ export function sanitizeArgs(raw = []) {
   return cleaned
 }
 
-export function buildArgv(command, userArgs = [], wantJson = true) {
-  const cleaned = sanitizeArgs(userArgs)
+export function buildArgv(command, userArgs = [], wantJson = true, maxArgs = DEFAULTS.maxArgs) {
+  const cleaned = sanitizeArgs(userArgs, maxArgs)
   const argv = [command, ...cleaned]
   if (wantJson && !argv.includes('--json')) argv.push('--json')
   return argv
@@ -318,7 +319,7 @@ export function makeInvestTool(config = {}, deps = {}) {
         )
       }
       const wantJson = args?.json === undefined ? wantJsonDefault : args.json === true
-      const argv = buildArgv(command, args?.args, wantJson)
+      const argv = buildArgv(command, args?.args, wantJson, config.maxArgs)
       const entry = resolveEntry(config, { skillRoot })
       const result = await run(entry, argv, pickTimeout(command, config), deps)
       if (result.code !== 0) throw new Error(failureText(argv, result))
@@ -357,6 +358,7 @@ export function apply(ctx, providedConfig = {}) {
         'report <基金代码> [--latest N] — 基金定期报告 PDF；info <关键词> — 财经资讯检索',
         'watchlist [add|remove|list] · capabilities · datasources — 自选股 / 能力清单 / 数据源状态',
         'westock <子命令> <代码> · wind · yingmi · ttskill · intent — 长尾透传（筹码/龙虎榜/资金流/Wind/盈米/天天基金）',
+        'htbr <api_id> · sfg <工具|别名> — 华泰柏瑞 ETF 事实 / 见基行事垂直深取（积分制）；research fund-rank|etf-rank — 长程排行管线；bundle <enterprise|industry|stock-deep|fund-deep|macro> [代码] — 单次并发多源聚合；doctor — 运行面自检',
         '任何命令都可加 --envelope 得 {ok,source,data,error,meta}；大结果用 --brief（sec/us --history）或 --limit（screen）。',
         'Ask for `capabilities` when unsure what a long-tail command accepts.',
       ].join('\n'),

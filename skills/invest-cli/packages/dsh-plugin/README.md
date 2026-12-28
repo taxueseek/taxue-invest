@@ -1,6 +1,6 @@
 # @taxueseek/invest-cli-dsh
 
-DeepSeek Harness (DSH) 插件：基于 [taxue-invest](https://github.com/taxueseek/taxue-invest) 项目，把 invest-cli 的 24 个子命令收敛为单个 `invest` 原生工具，并提供**参照 Argo 体系设计**的原生可视化设置页（运行看板、接入配置、命令预算、数据源拓扑、API 凭据安全托管与高级调优）。
+DeepSeek Harness (DSH) 插件：基于 [taxue-invest](https://github.com/taxueseek/taxue-invest) 项目，把 invest-cli 的 27 个子命令收敛为单个 `invest` 原生工具，并提供**参照 Argo 体系设计**的原生可视化设置页（运行看板、接入配置、命令预算、数据源拓扑、API 凭据安全托管与高级调优）。
 
 ## 安装
 
@@ -27,15 +27,15 @@ dsh plugin --profile web add "file:<skills-root>/invest-cli/packages/dsh-plugin"
 
 1. **单入口收敛架构 (Single Tool Facet)**：
    - 工具定义（名称 + 描述 + Schema）每轮请求都全量注入上下文且压缩无法剔除；
-   - 24 个具名工具会产生 ≈4.5K token/轮 的常驻开销，而 invest-cli 各命令调用面相对均衡；
-   - 单入口将常驻开销大幅压缩至 **≈0.5K token/轮**，同时保留全部 24 个子命令的完整能力。
+   - 27 个具名工具会产生 ≈4.5K token/轮 的常驻开销，而 invest-cli 各命令调用面相对均衡；
+   - 单入口将常驻开销大幅压缩至 **≈0.5K token/轮**，同时保留全部 27 个子命令的完整能力。
 2. **原生可视化设置页 (Visual Settings Panel)**：
    - 注册至 DSH 设置弹窗左侧一级菜单（`settings.section`）及插件卡片（`plugins.item`）；
    - 中英双语，零构建步骤（纯原生 ESM / React，DSH ModuleLoader 动态驱动）；
    - 提供 6 大功能面板：
      - **运行看板 (Dashboard)**：运行状态概览、三大工作流快速预设（极速日常 30s/16K、平衡投研 60s/24K、机构深研 120s/80K）、核心数据源矩阵与即时搜索过滤。
      - **接入与执行 (Access & Runtime)**：CLI 路径自动探测与自定义配置、默认超时、字符上限、JSON/表格模式切换、参数防爆保护。
-     - **命令与预算 (Commands & Limits)**：24 个子命令场景化分类（行情快照/财报基本面/选股治理/机构透传/宏观辅助）、长耗时命令保护（tenure 180s, report 120s, sec 90s 等）。
+     - **命令与预算 (Commands & Limits)**：27 个子命令场景化分类（行情快照/财报基本面/选股治理/机构透传/宏观辅助）、长耗时命令保护（tenure 180s, report 120s, sec 90s 等）。
      - **数据源拓扑 (Sources & Routing)**：A股、港股、基金、美股、选股等 5 条默认快照路由链与整单回退机制可视化展示。
      - **API 凭据安全托管 (API Keys Vault)**：接入 DSH 凭证库统一托管 9 类金融数据源 Key（同花顺、东财、妙想、万得、盈米、FMP、Tiingo、FRED、易方达），绝不写入代码库或普通配置文件，面板不回显明文。
      - **高级调优 (Advanced)**：safeClip 保护与结构性配置说明。

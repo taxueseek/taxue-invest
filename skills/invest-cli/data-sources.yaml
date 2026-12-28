@@ -40,7 +40,12 @@ sources:
   eastmoney:
     name: 东方财富
     kind: api
-    coverage: [stock, fund, screen]
+    # coverage 里的 minute_flow/daily_flow/margin/dividend 走**免 key 直连**
+    # （push2 / push2his / datacenter-web / datacenter，见 sources/eastmoney.py），
+    # 由 `invest-cli intraday --sections ...` 直取，不依赖 EASTMONEY_APIKEY、
+    # 也不进 route 快照链（route_kinds 只列需要 key 的三个 kind）。
+    # 回退链：日度资金流/两融/分红 = 东财免 key 优先 → westock 兜底（解析成同一 DTO）。
+    coverage: [stock, fund, screen, minute_flow, daily_flow, margin, dividend]
     # 真正参与 route.fetch 的 kind（展示用的语义标签仍在 coverage）。
     route_kinds: [stock, fund, screen]
     priority: 50
@@ -106,7 +111,9 @@ sources:
     kind: api
     # coverage 是语义标签：只暴露 stock()/us()，无 fund()/screen()，
     # 因此不进 fund 与 screen 链。见 sources/tencent.py 顶部关于定位的说明。
-    coverage: [stock, us, quote]
+    # order_book / ticks 为免鉴权直连能力（qt 五档 + stock.gtimg.cn 逐笔），
+    # 由 `invest-cli intraday` 直取，不进 route 快照链。
+    coverage: [stock, us, quote, order_book, ticks]
     # 真正参与 route.fetch 的 kind（展示用的语义标签仍在 coverage）。
     route_kinds: [stock, us]
     # priority 37 是**有意卡在 40 与 35 之间**，不是随手取的数：
@@ -266,7 +273,7 @@ sources:
     adapters: [sec_edgar]
 
   fred:
-    name: FRED 宏观时序（净流动性三序列：WALCL/TGA/ON RRP）
+    name: FRED 宏观时序（净流动性 + 14 条分组序列）
     kind: api
     coverage: [macro]
     # 真正参与 route.fetch 的 kind（展示用的语义标签仍在 coverage）。
@@ -347,3 +354,30 @@ sources:
       files:
         - ~/.htbr/credentials.json
     adapters: [htbr]
+
+  open_macro:
+    name: 开放转债与加密流动性（东财可转债/DefiLlama 免 Key）
+    kind: api
+    # 中国宏观已迁至 china_macro（覆盖 9 类指标 + 10Y 国债），本源只保留可转债与加密流动性。
+    coverage: [bond, crypto_liquidity]
+    route_kinds: []
+    priority: 35
+    detect:
+      type: always
+    adapters: [open_macro]
+
+  china_macro:
+    name: 中国宏观结构化（东财数据中心 + 央行官网，免 Key）
+    kind: api
+    # 9 类指标（GDP/CPI/PPI/PMI/社融/M2/工业增加值/固投/社零）+ 10 年期国债收益率，
+    # 由 `intent macro` 中国分支直取（见 cmd_intent._macro_pipeline），不进 route 快照链。
+    coverage: [macro]
+    route_kinds: []
+    priority: 26
+    # 无凭据可查，可用性判据在适配器 detect()：真实取一条 CPI 观测并解析同比值，
+    # 与取数走同一条通道（同 tencent 先例）。不用 always：always 不调适配器探测，
+    # 东财不可达时 doctor 仍会误报可用。
+    detect:
+      type: env_or_file
+      files: []
+    adapters: [china_macro]

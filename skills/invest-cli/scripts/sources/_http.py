@@ -149,6 +149,26 @@ def guarded_request(
         return e.code, body, dict(e.headers.items() if e.headers else {})
 
 
+def ensure_scripts_path() -> None:
+    """确保 scripts/ 目录在 sys.path 中（供适配器按需导入 _common）。"""
+    import sys
+    from pathlib import Path
+
+    scripts = str(Path(__file__).resolve().parent.parent)
+    if scripts not in sys.path:
+        sys.path.insert(0, scripts)
+
+
+def parse_float(value: Any) -> Optional[float]:
+    """宽容数值解析：None / '-' / bool / 非法串返回 None，避免误当 0。"""
+    if value is None or value == "-" or isinstance(value, bool):
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
 def safe_xml_fromstring(text: str) -> Any:
     """实体安全的 XML 解析：含 DOCTYPE/实体声明的一律拒绝。
 

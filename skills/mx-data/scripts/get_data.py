@@ -178,7 +178,9 @@ def get_data(code="", metrics=None, scenario="", query_str="", target_type=""):
         # 把 code 一起传下去：`--type stock --code AAPL` 要靠它判定美股。
         scenario = detect_scenario(query_str, target_type or "", code=code)
     route_kind = scenario_route_kind(scenario)
-    if not code and query_str and route_kind is not None:
+    # intraday 不经 route.fetch（route_kind=None）但同样需要从自然语言里取代码：
+    # 「601398 盘口」不抽代码会得到 `intraday "" --json`。
+    if not code and query_str and (route_kind is not None or scenario == "intraday"):
         import re as _re
 
         m = _re.search(r"[A-Za-z]{1,5}(?:\.[A-Za-z]{1,3})?|\d{5,6}", query_str)
@@ -236,7 +238,7 @@ def get_data(code="", metrics=None, scenario="", query_str="", target_type=""):
 
 def main():
     parser = argparse.ArgumentParser(description="Unified data access via invest-cli")
-    parser.add_argument("--type", choices=["stock", "us", "fund", "bond", "industry", "enterprise", "news", "macro"], help="Target type（stock + 字母代码会自动识别为美股）")
+    parser.add_argument("--type", choices=["stock", "us", "fund", "bond", "industry", "enterprise", "news", "macro", "intraday"], help="Target type（stock + 字母代码会自动识别为美股）")
     parser.add_argument("--code", default="", help="Security/fund/bond code")
     parser.add_argument("--query", default="", help="Natural language query")
     parser.add_argument("--metrics", nargs="*", default=[], help="指标名（仅回传，不做过滤；过滤在分析层）")

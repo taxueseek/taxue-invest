@@ -8,6 +8,8 @@ invest-cli — 投资分析 CLI 工具（主入口）
     invest-cli us <代码>            美股分析（yfinance，缺省回退腾讯行情/Bitget）
     invest-cli quote <代码...>      免鉴权实时行情（一次请求多标的、跨市场，130ms 量级）
     invest-cli kline <代码>         K线（原生 ~130ms；分钟级转 westock CLI）
+    invest-cli intraday <代码>      A股盘中微观结构：五档盘口/逐笔/分钟资金流
+                                    （--sections 可选 daily_flow/margin/dividend 或 all）
     invest-cli sec <代码>           SEC EDGAR 美股数据：快照（--years 年度序列/--quarterly）
                                     / 全文检索 --search "关键词" / 内部人 --insiders
                                     / 事件 --events / 13F 持仓 --holdings
@@ -167,6 +169,11 @@ def cmd_kline(args):
     sys.exit(run(args.code, period=args.period, limit=args.limit, as_json=args.json))
 
 
+def cmd_intraday(args):
+    from cmd_intraday import run
+    sys.exit(run(args.code, sections=args.sections, limit=args.limit, as_json=args.json))
+
+
 def cmd_westock(args):
     from cmd_westock import run
     if getattr(args, "ws_help", False):
@@ -190,7 +197,8 @@ def cmd_sec(args):
                  years=args.years, quarterly=args.quarterly, search=args.search,
                  from_ym=args.from_ym, to_ym=args.to_ym, insiders=args.insiders,
                  events_flag=args.events, holdings=args.holdings, days=args.days,
-                 rows_limit=args.limit, brief=getattr(args, "brief", False)))
+                 rows_limit=args.limit, brief=getattr(args, "brief", False),
+                 scan=getattr(args, "scan", "")))
 
 
 def cmd_fmp(args):
@@ -209,7 +217,17 @@ def cmd_cn(args):
     from cmd_cn import run
     sys.exit(run(args.action, list(args.target or []), as_json=args.json,
                  search=args.search, notice_type=args.notice_type,
-                 limit=args.limit, offset=args.offset))
+                 limit=args.limit, offset=args.offset,
+                 max_price=args.max_price, max_premium=args.max_premium,
+                 sort=args.sort))
+
+
+def cmd_calc(args):
+    from cmd_calc import run
+    sys.exit(run(args.action, target=args.target, wacc=args.wacc,
+                 terminal_g=args.terminal_g, years=args.years,
+                 mcap=args.mcap, fcf=args.fcf, weights=args.weights,
+                 days=args.days, rf=args.rf, as_json=args.json))
 
 
 def cmd_screen(args):
@@ -312,6 +330,11 @@ def cmd_report(args):
 def cmd_doctor(args):
     from cmd_doctor import run
     sys.exit(run(as_json=args.json))
+
+
+def cmd_bundle(args):
+    from cmd_bundle import run as bundle_run
+    sys.exit(bundle_run(args.scene, target=" ".join(args.target).strip(), as_json=args.json))
 
 
 def _pop_flag(argv: list[str], flag: str) -> bool:
@@ -480,6 +503,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_kl.add_argument("--limit", type=int, default=60, help="根数（默认 60）")
     p_kl.add_argument("--json", action="store_true")
 
+    # intraday（A股盘中微观结构：盘口/逐笔/分钟资金流/日度资金/两融/分红；统一 DTO 信封）
+    p_in = subparsers.add_parser(
+        "intraday", help="A股盘中微观结构：五档盘口/逐笔/分钟资金流（可加日度资金/两融/分红）")
+    p_in.add_argument("code", help="沪深 A 股/ETF 代码或名称（如 600519 / sh601398 / 贵州茅台）")
+    p_in.add_argument("--sections", default="",
+                      help="区块逗号分隔：order_book,ticks,minute_flow,daily_flow,margin,dividend 或 all（默认前三块）")
+    p_in.add_argument("--limit", type=int, default=0,
+                      help="列表区块条数上限（默认按区块：逐笔 20/分钟资金 60/日度 30/两融 7/分红 20）")
+    p_in.add_argument("--json", action="store_true")
+
     # westock（腾讯微证券 CLI 长尾能力透传：筹码/龙虎榜/资金流/一致预期/板块…）
     p_ws = subparsers.add_parser("westock", add_help=False,
                                  help="透传腾讯微证券 CLI（筹码/龙虎榜/资金流/一致预期/ESG/产业链/板块估值…）")
@@ -498,8 +531,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     # sec（SEC EDGAR 原文级数据，免费官方源；一次只做一件事）
     p_sec = subparsers.add_parser(
-        "sec", help="SEC EDGAR 美股数据（快照/全文检索/内部人/事件/13F持仓）")
-    p_sec.add_argument("ticker", help="美股代码（AAPL/BRK.B）；--holdings 时也可传机构名或 CIK")
+        "sec", help="SEC EDGAR 美股数据（快照/全文检索/全市场扫描/内部人/事件/13F持仓）")
+    p_sec.add_argument("ticker", nargs="?", default="",
+                       help="美股代码（AAPL/BRK.B）；--holdings 时可传机构名或 CIK；--scan 时省略")
+    p_sec.add_argument("--scan", nargs="?", const="custom", default="",
+                       help="无代码全市场公告扫描：odd-lot/merger/spinoff/going-private/list，或配合 --search 自定义")
     p_sec.add_argument("--forms", default="",
                        help="申报类型过滤（逗号分隔）；快照默认 10-K,10-Q,8-K，全文检索默认不过滤")
     p_sec.add_argument("--filings", type=int, default=5, help="快照：返回最近申报条数（默认 5）")
@@ -537,17 +573,38 @@ def build_parser() -> argparse.ArgumentParser:
     p_fc.add_argument("code", help="6 位基金代码，如 005827")
     p_fc.add_argument("--json", action="store_true")
 
-    # cn（A股/港股市场结构：公告/一致预期/股东/披露日历/研报；westock 高频子命令的收敛入口）
+    # cn（A股/港股市场结构：公告/一致预期/股东/披露日历/研报/可转债双低）
     p_cn = subparsers.add_parser(
-        "cn", help="A股/港股市场结构数据（notice/consensus/holders/disclosure/report）")
-    p_cn.add_argument("action", choices=["notice", "consensus", "holders", "disclosure", "report"],
-                      help="notice 公告 / consensus 一致预期 / holders 股东 / disclosure 披露日历 / report 研报")
-    p_cn.add_argument("target", nargs="*", help="代码或名称，可多个（逗号或空格分隔）")
+        "cn", help="A股/港股市场结构数据（notice/consensus/holders/disclosure/report/cb）")
+    p_cn.add_argument("action", choices=["notice", "consensus", "holders", "disclosure", "report", "cb"],
+                      help="notice 公告 / consensus 一致预期 / holders 股东 / disclosure 披露日历 / report 研报 / cb 可转债双低")
+    p_cn.add_argument("target", nargs="*", help="代码或名称，可多个（逗号或空格分隔）；cb 时省略")
     p_cn.add_argument("--search", default="", help="notice：关键词检索（走 argo 的 cninfo 巨潮引擎）")
     p_cn.add_argument("--type", dest="notice_type", default="", help="notice：公告类型编号（0=全部）")
     p_cn.add_argument("--limit", type=int, default=0, help="条数上限（默认按子命令）")
     p_cn.add_argument("--offset", type=int, default=0, help="翻页偏移")
+    p_cn.add_argument("--max-price", dest="max_price", type=float, default=None, help="cb：转债价格上限")
+    p_cn.add_argument("--max-premium", dest="max_premium", type=float, default=None, help="cb：转股溢价率上限（百分点）")
+    p_cn.add_argument("--sort", default="double_low", help="cb：排序口径 double_low/premium/price（默认 double_low）")
     p_cn.add_argument("--json", action="store_true")
+
+    # calc（确定性财务排雷、Reverse DCF 与组合风险体检；纯标准库零新依赖）
+    p_calc = subparsers.add_parser(
+        "calc", help="确定性量化计算（health 排雷 / rdcf 反向DCF / risk 组合风险与相关性）")
+    p_calc.add_argument("action", choices=["health", "rdcf", "risk"],
+                        help="health 财务排雷 / rdcf 反向DCF隐含增速 / risk 组合波动回撤夏普相关性")
+    p_calc.add_argument("target", nargs="?", default="",
+                        help="标的代码（health/rdcf 传单个如 AAPL；risk 传逗号分隔如 600519,510300,518880）")
+    p_calc.add_argument("--wacc", type=float, default=0.10, help="rdcf：折现率 WACC（默认 0.10）")
+    p_calc.add_argument("--terminal-g", dest="terminal_g", type=float, default=0.03,
+                        help="rdcf：永续增速（默认 0.03）")
+    p_calc.add_argument("--years", type=int, default=10, help="rdcf：显式预测年数（默认 10）")
+    p_calc.add_argument("--mcap", type=float, default=0.0, help="rdcf：手工覆盖市值（0=自动取数）")
+    p_calc.add_argument("--fcf", type=float, default=0.0, help="rdcf：手工覆盖自由现金流（0=自动取数）")
+    p_calc.add_argument("--weights", default="", help="risk：逗号分隔权重（留空=等权，自动归一化）")
+    p_calc.add_argument("--days", type=int, default=250, help="risk：回看交易日数（默认 250）")
+    p_calc.add_argument("--rf", type=float, default=0.02, help="risk：年化无风险利率（默认 0.02）")
+    p_calc.add_argument("--json", action="store_true")
 
     # screen
     p_screen = subparsers.add_parser("screen", help="选股")
@@ -674,6 +731,13 @@ def build_parser() -> argparse.ArgumentParser:
         "doctor", help="运行面健康自检（数据源/缓存/解释器/软链/DSH 插件副本）")
     p_doc.add_argument("--json", action="store_true")
 
+    p_bun = subparsers.add_parser(
+        "bundle", help="单次进程并发聚合多源数据（enterprise/industry/stock-deep/fund-deep/macro）")
+    p_bun.add_argument("scene", choices=["enterprise", "industry", "stock-deep", "fund-deep", "macro"],
+                       help="聚合场景")
+    p_bun.add_argument("target", nargs="*", default=[], help="标的代码/名称（macro 可省略）")
+    p_bun.add_argument("--json", action="store_true")
+
     from command_registry import command_ids
 
     expected = set(command_ids())
@@ -725,17 +789,43 @@ def main():
         )
 
     if not envelope:
+        import contextlib
         import time
 
+        class _TeeStderr:
+            """实时透传 stderr 给终端，同时保留尾部摘要供失败账本记录。"""
+
+            def __init__(self, stream):
+                self._stream = stream
+                self._tail = ""
+
+            def write(self, data: str) -> int:
+                self._tail = (self._tail + data)[-600:]
+                return self._stream.write(data)
+
+            def flush(self) -> None:
+                self._stream.flush()
+
+            def __getattr__(self, name: str):
+                return getattr(self._stream, name)
+
+            def summary(self) -> str:
+                return self._tail.strip()
+
         started = time.perf_counter()
+        tee = _TeeStderr(sys.stderr)
         try:
-            dispatch[args.command](args)
+            with contextlib.redirect_stderr(tee):
+                dispatch[args.command](args)
         except SystemExit as exc:
             rc = exc.code if isinstance(exc.code, int) else (0 if exc.code is None else 1)
-            _log_command_usage(args.command, started, rc)
+            msg = tee.summary() if rc != 0 else ""
+            if rc != 0 and not msg and isinstance(exc.code, str):
+                msg = exc.code
+            _log_command_usage(args.command, started, rc, msg)
             raise
-        except BaseException:
-            _log_command_usage(args.command, started, 1)
+        except BaseException as exc:
+            _log_command_usage(args.command, started, 1, tee.summary() or f"{type(exc).__name__}: {exc}")
             raise
         _log_command_usage(args.command, started, 0)
         return

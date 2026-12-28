@@ -1,11 +1,10 @@
 ---
 name: invest-macro
 description: |
-  invest系列：宏观与市场环境分析。评估全球流动性、美股情绪、加密底部信号，判断当前市场环境对风险资产是否友好。
-
-  触发：「流动性」「美联储」「缩表」「TGA」「SOFR」「MOVE」「日元套利」「钱紧不紧」「市场环境」
-  「美股情绪」「NAAIM」「市场过热」「恐惧贪婪」「仓位管理」「市场风险」「比特币抄底」「BTC底部」「MVRV」「抄底」
-disable-model-invocation: true
+  invest系列：宏观与市场环境分析（工种：流动性与情绪监测员）。评估全球流动性、美股情绪、中国周期与加密底部信号，只判环境水位，不判单只标的值不值。
+  何时不用我：问单只股票或基金走 invest-stock 或 invest-fund；问自己的仓位与杠杆走 invest-risk；问股债商怎么分走 invest-allocation。
+  与最近邻的区别：与 invest-allocation 同看大盘，但我回答「现在水位紧不紧」，它回答「你的比例怎么调」；与 invest-risk 同看风险，但我看市场风险，它看个人纪律风险。
+  触发：「流动性」「美联储」「缩表」「SOFR」「MOVE」「钱紧不紧」「市场环境」「美股情绪」「比特币抄底」「中国周期」
 ---
 
 # invest-macro：宏观与市场环境
@@ -19,10 +18,11 @@ disable-model-invocation: true
 
 | 用户问题 | 激活维度 |
 |---------|---------|
-| 「流动性」「美联储」「SOFR」「缩表」「钱紧不紧」 | 宏观流动性 |
-| 「美股情绪」「NAAIM」「市场过热」「恐惧贪婪」 | 美股情绪 |
-| 「比特币抄底」「BTC底部」「MVRV」 | 加密底部 |
-| 「市场环境」「市场风险」「仓位管理」 | 全部三个 |
+| 「流动性」「美联储」「SOFR」「缩表」「钱紧不紧」 | 维度 A：宏观流动性 |
+| 「美股情绪」「NAAIM」「市场过热」「恐惧贪婪」 | 维度 B：美股情绪 |
+| 「中国经济」「PMI」「社融」「CPI」「周期定位」 | 维度 C：中国经济与周期 |
+| 「比特币抄底」「BTC底部」「MVRV」 | 维度 D：加密底部信号 |
+| 「市场环境」「市场风险」 | 全部四个维度 |
 
 ---
 
@@ -52,7 +52,7 @@ disable-model-invocation: true
 | 对冲基金杠杆率 | 高杠杆增加系统性风险 |
 | 恐惧贪婪指数 | >80 极端贪婪（顶区），<20 极端恐慌（反向机会） |
 
-**综合输出**：情绪评级（贪婪 / 正常 / 恐慌）＋ 仓位建议（减仓 / 持有 / 加仓）。
+**综合输出**：情绪评级（贪婪 / 正常 / 恐慌）＋ 风险敞口参考区间（不构成交易指令）。
 
 ---
 
@@ -104,7 +104,7 @@ disable-model-invocation: true
 | 矿机关机价 | 价格接近关机价 = 底部支撑 |
 | 长期持有者行为 | LTH 增持 = 底部吸筹 |
 
-**综合输出**：抄底评级（A/B/C/D，A=强烈信号）＋ 分批建仓与止损。
+**综合输出**：抄底信号评级（A/B/C/D，A=极端超跌观察区）＋ 分批观察框架与风险边界（不替用户做买卖决策）。
 
 ---
 
@@ -131,37 +131,31 @@ disable-model-invocation: true
 
 ## 数据获取（invest-cli）
 
-`intent macro` 优先走 FRED 净流动性结构化通道，无 key 或取数失败自动降级 argo 检索：
+`intent macro` 按查询分流：中国宏观走 `china_macro` 结构化（免 Key，东财数据中心 + 央行官网，9 类指标 GDP/CPI/PPI/PMI/社融/M2/工业增加值/固投/社零 + 10 年期国债收益率，各最近 6 期与 `as_of`），失败降级 ttskill 再降级 argo `nbs_stats`；美国/流动性走 FRED 净流动性（**免 key 自动回退 `fredgraph.csv`**，有 `FRED_API_KEY` 走官方 API），同时返回按维度分组的 `groups`（流动性、收益率曲线、信用利差、货币供应、通胀、就业、美元指数，共 14 条序列），失败再降级 argo 检索；加密流动性走 DefiLlama 稳定币。argo 引擎按查询关键词提示（cfets、shfe、polymarket、defillama、finviz、worldbank，未命中时中国默认 nbs_stats、美国默认 eastmoney）。
 
 ```bash
-# 宏观流动性（FRED：净流动性 = 总资产 − TGA − ON RRP + SOFR；需 FRED_API_KEY，免费注册）
-# 无 key 时自动降级 argo nbs_stats；PATH 无 invest-cli 时兜底 "$HOME/.local/bin/invest-cli"（安装器写入位置，见根 README）
-invest-cli intent macro
-# 宏观检索兜底/背景（argo nbs_stats 等引擎池）
-# 流动性/宏观经济（Wind economic_data）
-invest-cli wind economic_data query_economic_indicator_data --input '{"indicatorCode":""}'
+# 宏观流动性（美国净流动性 = 总资产 − TGA − ON RRP + SOFR）
+invest-cli intent macro --json
+
+# 宏观全景并发（净流动性 + 主要指数快照）
+invest-cli bundle macro --json
+
+# 中国宏观分流
+invest-cli intent macro "中国 PMI 社融 CPI" --json
 ```
-
-FRED key 配置（免注册费）：环境变量 `FRED_API_KEY` 或 `~/.config/invest-cli/fred.env` 写入 `FRED_API_KEY=xxx`。
-
----
 
 ## 与系列技能分工
 
-- 「分析黄金/白银/原油/债券/可转债/REITs」→ invest-asset
-- 「市场环境/仓位管理」→ invest-macro
-- 「美股个股」→ invest-stock
-- 「资产配置再平衡」→ invest-allocation
-
----
+- 「黄金/白银/原油/债券/可转债/REITs」→ `invest-asset`
+- 「仓位管理/风险系统」→ `invest-risk`；「资产配置再平衡」→ `invest-allocation`
+- 「美股/A股/港股个股」→ `invest-stock`
 
 ## 核心原则
 
-1. **环境优先**：市场环境决定仓位与进攻性，先判环境再选标的。
-2. **时效第一**：流动性与情绪指标是时点数据，取当前值，不用历史值代替。
-3. **不预测单点**：输出评级与应对，不预测具体点位。
-4. **指标冲突并列**：不同指标信号冲突时并列说明，不强行合并。
+1. **不替决策**：输出环境评级与风险应对框架，具体买卖与仓位由用户自行决定。
+2. **时效第一**：流动性与情绪指标取当前值，不用历史值代替。
+3. **不预测单点**：不预测具体点位；指标冲突时并列说明。
 
 ---
 
-*invest-macro v1.0 | 宏观流动性 + 美股情绪 + 加密底部*
+*invest-macro v2.0 | 宏观流动性 + 美股情绪 + 中国周期 + 加密底部*

@@ -11,9 +11,11 @@
         # 事件：8-K 逐事项（业绩/高管变动/协议/减值…）+ 13D/13G 权益变动
     invest-cli sec <投资人> --holdings [--limit 40]
         # 13F 机构持仓：机构名/CIK/上市代码 → 最新一期持仓（按发行人聚合）
+    invest-cli sec --scan [odd-lot|merger|spinoff|going-private|list] [--days 90] [--limit 10]
+        # 无代码全市场公告扫描：按预设或 --search 跨全市场初筛定价错配线索
 
 数据 = SEC 官方原文口径；与 Wind / yfinance 的结构化数字交叉验证时以本命令为准。
-一次只做一件事：--holdings/--insiders/--events/--search 互斥（同时给会报错）。
+一次只做一件事：--holdings/--insiders/--events/--search/--scan 互斥（仅 --scan 可与 --search 联用自定义全市场扫描）。
 """
 from __future__ import annotations
 
@@ -137,6 +139,32 @@ def format_search(data: dict) -> str:
     return "\n".join(lines)
 
 
+def format_scan(data: dict) -> str:
+    forms_txt = ",".join(data.get("forms") or []) or "不限"
+    lines = [
+        "=" * 64,
+        f"  SEC 全市场扫描 · {data.get('preset_label')}（{data.get('preset')}）",
+        f"  区间：{data.get('start_date')} ~ {data.get('end_date')}   表单：{forms_txt}",
+        f"  检索词：{data.get('query')}   原始命中 {data.get('total_hits')} 条，"
+        f"去重 {data.get('deduped_hits')} 份，返回 {data.get('returned')} 份",
+        "=" * 64,
+    ]
+    rows = data.get("results") or []
+    if not rows:
+        lines.append("\n  （区间内未发现符合条件的公告；找不到即空手，禁止硬凑）")
+        return "\n".join(lines)
+    for r in rows:
+        lines.append(
+            f"\n  [{r.get('form')}] {r.get('filing_date')}  {r.get('display_name') or r.get('cik')}"
+        )
+        lines.append(f"  {r.get('url')}")
+        if r.get("snippet"):
+            lines.append(f"    …{r['snippet']}")
+    lines.append("")
+    lines.append(f"  说明：{data.get('note', '')}")
+    return "\n".join(lines)
+
+
 def format_insiders(data: dict) -> str:
     lines = [
         "=" * 64,
@@ -205,7 +233,7 @@ def format_holdings(data: dict) -> str:
     return "\n".join(lines)
 
 
-ACTIONS = ("holdings", "insiders", "events", "search")
+ACTIONS = ("holdings", "insiders", "events", "search", "scan")
 
 
 def _brief_snapshot(res: dict) -> dict:
@@ -226,11 +254,11 @@ def _brief_snapshot(res: dict) -> dict:
     return {**res, "data": data}
 
 
-def run(ticker: str, forms: str = "", limit: int = 5, as_json: bool = False,
+def run(ticker: str = "", forms: str = "", limit: int = 5, as_json: bool = False,
         years: int = 5, quarterly: bool = False, search: str = "",
         from_ym: str = "", to_ym: str = "", insiders: bool = False,
         events_flag: bool = False, holdings: bool = False, days: int = -1,
-        rows_limit: int = 0, brief: bool = False) -> int:
+        rows_limit: int = 0, brief: bool = False, scan: str = "") -> int:
     from sources import sec_edgar
 
     # `sec_edgar.filings` 内部用 `max(1, limit)` 兜底，所以 `--filings 0` 会
@@ -243,13 +271,42 @@ def run(ticker: str, forms: str = "", limit: int = 5, as_json: bool = False,
     if days < -1 or years < 0 or rows_limit < 0:
         print("错误: --days（-1=按动作默认）不能小于 -1，--years/--limit 不能为负", file=sys.stderr)
         return 1
+    scan_mode = (scan or "").strip()
+    if scan_mode.lower() == "list":
+        presets = sec_edgar.SCAN_PRESETS
+        if as_json:
+            print(json.dumps(
+                {"source": "sec_edgar", "kind": "market_scan_presets", "ok": True,
+                 "data": {"presets": presets}, "error": None},
+                ensure_ascii=False, indent=2,
+            ))
+        else:
+            print("SEC 全市场扫描预设（invest-cli sec --scan <预设>）：")
+            for k, v in presets.items():
+                print(f"  {k:<15} {v['label']}  forms={','.join(v['forms'])}  默认回看 {v['default_days']} 天")
+        return 0
+
     chosen = [name for name, on in (
         ("--holdings", holdings), ("--insiders", insiders),
-        ("--events", events_flag), ("--search", bool(search)),
+        ("--events", events_flag), ("--scan", bool(scan_mode)),
+        ("--search", bool(search) and not scan_mode),
     ) if on]
     if len(chosen) > 1:
         print(f"错误: 一次只做一件事（同时给了 {' 和 '.join(chosen)}）；"
               f"分多次调用，或去掉多余的旗标", file=sys.stderr)
+        return 1
+    if scan_mode:
+        if (ticker or "").strip():
+            print("错误: --scan 为无代码全市场扫描，不能同时传 <ticker>（单公司请用 invest-cli sec <ticker> --search）",
+                  file=sys.stderr)
+            return 1
+        if scan_mode.lower() != "custom" and search:
+            print(f"错误: --scan {scan_mode} 已自带检索词；自定义全市场扫描请直接用 --scan --search \"关键词\"",
+                  file=sys.stderr)
+            return 1
+    elif not (ticker or "").strip():
+        print("错误: 需要提供美股代码 <ticker>（或使用 --scan <预设> 进行无代码全市场公告扫描）",
+              file=sys.stderr)
         return 1
     form_list = [f.strip() for f in (forms or "").split(",") if f.strip()]
     # 快照的申报清单默认收窄到三类定期/临时报告（不然清单里全是 Form 4/SD 噪音）；
@@ -261,7 +318,13 @@ def run(ticker: str, forms: str = "", limit: int = 5, as_json: bool = False,
     ins_days = 180 if days < 0 else days
     ev_days = 0 if days < 0 else days
 
-    if holdings:
+    if scan_mode:
+        res = sec_edgar.market_filing_scan(
+            preset=scan_mode, query=search, forms=form_list or None,
+            days=days, from_ym=from_ym, to_ym=to_ym,
+            limit=rows_limit or 10,
+        )
+    elif holdings:
         res = sec_edgar.institutional_holdings(ticker, limit=rows_limit or 40)
     elif insiders:
         res = sec_edgar.insider_trades(ticker, days=ins_days, limit=rows_limit or 20)
@@ -276,9 +339,9 @@ def run(ticker: str, forms: str = "", limit: int = 5, as_json: bool = False,
                                  years=years, quarterly=quarterly)
 
     if as_json:
-        # brief 只作用于「快照」这一个动作；检索/内部人/事件/13F 没有 series，
+        # brief 只作用于「快照」这一个动作；检索/扫描/内部人/事件/13F 没有 series，
         # 加了 brief 也不该改变它们的形状。
-        if brief and not any((search, insiders, events_flag, holdings)):
+        if brief and not any((scan_mode, search, insiders, events_flag, holdings)):
             res = _brief_snapshot(res)
         print(json.dumps(res, ensure_ascii=False, indent=2, default=str))
         return 0 if res.get("ok") else 1
@@ -287,7 +350,9 @@ def run(ticker: str, forms: str = "", limit: int = 5, as_json: bool = False,
         return 1
     data = res["data"]
     kind = res.get("kind")
-    if kind == "filing_search":
+    if kind == "market_scan":
+        print(format_scan(data))
+    elif kind == "filing_search":
         print(format_search(data))
     elif kind == "insider_trades":
         print(format_insiders(data))

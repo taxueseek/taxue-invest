@@ -51,10 +51,11 @@ python3 scripts/get_data.py --type us --code AAPL
 | 美股 | `invest-cli us <代码>` | 美股快照 |
 | 基金 | `invest-cli fund <代码>` | 公募基金快照 |
 | 债券 | `invest-cli intent deep bond <代码>` | 可转债/利率债 |
-| 行业板块 | `invest-cli stock <代码>` + `invest-cli cn report <代码>` | 行情 + 研报 |
+| 行业板块 | `invest-cli bundle industry <代码>` | 并发：行情 + 研报 |
 | 资讯舆情 | `invest-cli info <查询词>` | 检索资讯 |
 | 宏观 | `invest-cli intent macro` | 宏观时序 |
-| 企业深度 | `invest-cli stock <代码>` + `invest-cli cn holders <代码>`、`invest-cli cn notice <代码>` | 公司治理与公告 |
+| 企业深度 | `invest-cli bundle enterprise <代码>` | 并发：快照 + 股东 + 公告 |
+| 盘中微观结构 | `invest-cli intraday <代码>` | 五档盘口/逐笔/资金流/两融/分红（统一 DTO） |
 
 ## 与 invest-cli 的关系
 

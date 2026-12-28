@@ -93,7 +93,7 @@ def test_deep_type_word_without_target_is_an_error() -> None:
         assert "error" in d and "缺少标的" in d["error"], (word, d)
     for word in ("commodity", "gold"):
         d = _dispatch("deep", word)
-        assert d.get("route", (None,))[0] == "ttskill_scene", (word, d)
+        assert d.get("route", (None,))[0] == "commodity_deep", (word, d)
 
 
 def test_short_name_skips_fund_fuzzy_match() -> None:
@@ -170,8 +170,18 @@ def test_macro_region_routing_avoids_us_cn_mismatch(monkeypatch) -> None:
 
     m._macro_pipeline("美联储 流动性")
     m._macro_pipeline("中国 社融 M2")
-    assert seen[0][0] == "macro", "美国宏观失败不得兜底到 nbs_stats"
+    assert seen[0][0] == "eastmoney", "美国宏观失败不得兜底到 nbs_stats，默认走 eastmoney"
     assert seen[1][0] == "nbs_stats", "中国宏观应走 nbs_stats"
+    assert all(engine != "macro" for engine, _ in seen), "macro 不是 argo 引擎，不得再传"
+
+    # 按维度选引擎：关键词命中时走对应引擎，未命中回落到地区默认引擎
+    seen.clear()
+    for q in ("中国 人民币 汇率 中间价", "美联储 降息 概率", "铜 黄金 期货",
+              "稳定币 供应", "美股估值 情绪", "世界银行 全球 GDP"):
+        m._macro_pipeline(q)
+    assert [engine for engine, _ in seen] == [
+        "cfets", "polymarket", "shfe", "defillama", "finviz", "worldbank",
+    ]
 
 
 def test_bond_deep_falls_back_to_mxds_when_wind_unavailable(monkeypatch) -> None:

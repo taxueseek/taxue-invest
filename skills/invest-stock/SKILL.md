@@ -1,12 +1,10 @@
 ---
 name: invest-stock
 description: |
-  invest系列：统一个股分析。覆盖A股/港股/美股，自动匹配分析模式。
-
-  快速判断：「分析这只股票」「看看XX公司」「这只股怎么样」「该不该买」「要不要卖」
-  美股量化：「分析AAPL」「美股」「NVDA」「价值投资」「ROE」「护城河」
-  深度研报：「深度分析」「DCF」「估值分析」「写个投资备忘录」「机构怎么看」「可比公司」「IC Memo」
-  数据获取：「[代码]的ROE和毛利率」「[代码]的营收和净利润」
+  invest系列：统一个股分析（工种：个股基本面审查员）。覆盖A股/港股/美股，默认三关审查，美股四维评分，说「深度/DCF」进机构深度判断（只要 IC 备忘录等判断支持，不要成文 IC 报告交付）。
+  何时不用我：只要行情价格走行情类问题，只要基金走 invest-fund，只要交付成文报告走 invest-analyst，只要企业信用与司法排雷走 invest-enterprise。
+  与最近邻的区别：与 invest-enterprise 同看企业，但我回答「这只股票值不值得买、贵不贵」，它回答「这家企业信用与治理有没有雷」；与 invest-analyst 同写个股，但我做判断，它做成文交付。
+  触发：「分析这只股票」「看看XX公司」「这只股怎么样」「该不该买」「要不要卖」「深度分析」「DCF」「[代码]的ROE和毛利率」
 ---
 
 # invest-stock：统一个股分析
@@ -33,21 +31,20 @@ description: |
 
 ## 数据获取
 
-**统一走 mx-data 数据层**，不直接调用 API：
+**直调 `invest-cli`**（不经过中间壳，不猜数据源）：
 
 ```bash
-# <mx-data> = mx-data 技能安装目录（与本技能同批安装，路径随安装器而定）
-# 取股票数据（A股/港股）
-python3 <mx-data>/scripts/get_data.py --type stock --code <代码> --metrics ["ROE","PE","revenue","net_profit"]
+# A股/港股快照（市场自动识别）
+invest-cli stock <代码> --json
 
-# 美股：--type us，或 --type stock + 字母代码（自动识别为美股，不会走 A 股链）
-python3 <mx-data>/scripts/get_data.py --type us --code AAPL
+# 美股全量快照
+invest-cli us <代码> --json
+
+# 深度/机构模式（单次并发聚合：快照 + 一致预期/公告 或 FMP 比率）
+invest-cli bundle stock-deep <代码> --json
 ```
 
-- `--metrics` 只回传、不过滤；字段取不到就标 `N/A`，**不要估算填充**（与 `references/comps-analysis.md` 的缺失值纪律一致）。
-- 用系统 `python3` 启动时脚本会自愈进 invest-cli 的 venv（美股依赖 yfinance）；`runtime` 字段可核对。
-
-取数后按下方方法论分析，不暴露数据源细节给用户。
+字段取不到就标 `N/A`，**严禁估算填充**（与 `references/comps-analysis.md` 缺失值纪律一致）。取数后按下方方法论分析。
 
 ## 模式 1：三关审查（默认，A股/港股）
 
@@ -148,15 +145,16 @@ python3 <mx-data>/scripts/get_data.py --type us --code AAPL
 | FCF质量 | 连续3年+ FCF > 0 → 3分 | /3 |
 | 护城河 | 定价权+品牌+网络效应 → 3分 | /3 |
 
-总分 10-12 → A（买入）/ 7-9 → B（观察）/ 4-6 → C（回避）/ 0-3 → D（远离）
+总分 10-12 → A（框架内可考虑，仅供研究参考）/ 7-9 → B（观察）/ 4-6 → C（回避）/ 0-3 → D（远离）。评级为四维评分的档位标签，不是买入指令；是否交易由用户自行决定。
 
 ## 模式 3：机构深度
 
-详见本技能 `references/deep-dive.md`，按需读取。
+详见本技能 `references/deep-dive.md`，按需读取。先夺框架再填内容：深度模式第一步只出框架稿（模块、每模块回答什么问题、需要什么数据），删改定稿后再逐模块填数；初稿可以是模型的，框架必须是人的。
 
 ## 输出模板
 
-分析完成后，用 `mx-templates/company_onepager.md` 渲染报告。
+- 低/中档：直接输出简洁结论或要点，**不默认读取模板**。
+- 高档完整报告：按需读取 `mx-templates/company_onepager.md` 渲染。
 
 ## 核心原则
 
@@ -164,6 +162,7 @@ python3 <mx-data>/scripts/get_data.py --type us --code AAPL
 2. **不预测股价**：只评估基本面与价格匹配度
 3. **不保证收益**：任何分析都可能错误
 4. **数据时效**：不用过期数据
+5. **缺数标注**：取不到的指标写「未提及」并列待补数据，不估算填充；关键数字注明来源与时点；结论后附「你可能遗漏的 3 个问题」
 
 ---
 

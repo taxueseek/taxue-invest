@@ -31,6 +31,9 @@ triggers:
 | `ic_memo.md` | IC 投资备忘录（论点/论证四层/对抗论证） | IC 研报/投委会讨论 |
 | `enterprise_15.md` | 企业深度分析（15 板块） | 企业分析 |
 | `industry_report.md` | 行业研究报告 | 行业分析 |
+| `allocation_plan.md` | 资产配置方案（SAA/TAA/再平衡） | 资产配置高档报告 |
+| `fund_pool_report.md` | 基金池管理报告 | 基金池高档报告 |
+| `risk_diagnosis.md` | 风险诊断报告 | 风险管理高档报告 |
 
 ## 使用方式
 

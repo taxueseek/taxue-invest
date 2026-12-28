@@ -18,9 +18,9 @@
 | 东方财富 | API | stock / fund / screen | 50 | 设置 `EASTMONEY_APIKEY` |
 | Yahoo Finance（yfinance） | python | us | 40 | 安装 `yfinance` |
 | SEC EDGAR（美股财报原文） | API | us 财报原文（10-K XBRL 指标 + 申报清单） | 45 | 免费无 key（可选 `SEC_EDGAR_USER_AGENT` 声明身份）；`invest-cli sec <代码>` 直取，不经快照链 |
-| Financial Modeling Prep（fmp） | API | us_fundamentals / us_estimates / us_rating / dividends；us 链末位兜底 | 34 | `FMP_API_KEY` 或 `~/.config/invest-cli/fmp.env`；`invest-cli fmp <代码>` 深取；快照只在 yfinance/腾讯/Tiingo/Bitget 全败时使用（免费档 250 次/天，一次快照 5 请求） |
+| Financial Modeling Prep（fmp） | API | us_fundamentals / us_estimates / us_rating / dividends；`us` 链第二位 | 38 | `FMP_API_KEY` 或 `~/.config/invest-cli/fmp.env`；`invest-cli fmp <代码>` 深取；快照在 yfinance 不可达时承接基本面（免费档 250 次/天，一次快照约 5 请求） |
 | Tiingo（美股 EOD） | API | us / eod_history | 36 | `TIINGO_API_KEY` 或 `~/.config/invest-cli/tiingo.env`；EOD 历史专项 `invest-cli us <代码> --history` |
-| Bitget rToken | API | us（仅行情） | 35 | 始终可用（公开 API，无 key，stdlib） |
+| Bitget rToken | API | us（仅行情，USDT 代币价） | 34 | 已移出默认快照链（`route_kinds: []`，2026-10-11）；公开 API 无 key，仅作历史兼容存档，不参与自动回退 |
 | 易方达指数直通车（index_hub） | API | fund / index 的 ETF 详情与规模 | 65 | `INDEX_HUB_API_KEY` 或 `~/.config/index-hub/api_key`；仅 `invest-cli fund --analytics` 增强项，失败静默跳过，不进快照链 |
 | 首趋E指（etfirst） | CLI | ETF 详情 / 估值 / 行业分布 / Wind 排名 | 63 | 可选外部 CLI；未安装时自动跳过，只服务 `fund --analytics`，不影响任何主链 |
 | 天天基金（直连 gateway，可选深取引擎） | API | fund（同类分位/机构占比/在管列表深取） | 55 | 官方凭据未过期（Keychain）+ 已装业务包；缺省自动跳过（主路=自带 hithink>eastmoney） |
@@ -68,7 +68,7 @@
 
 ## 数据源成本与降级链
 
-数据源按「精确度 × 成本」分两类，取数优先结构化权威源，配额不足降级到检索源：
+数据源按「精确度 × 成本」分两类，取数优先结构化权威源，配额不足降级到检索源（Bitget 已移出默认链，仅存档）：
 
 | 类别 | 数据源 | 特点 | 用在哪 |
 | --- | --- | --- | --- |
@@ -103,8 +103,12 @@ python3 <argo>/scripts/search.py --list-engines --detail # 含 key/熔断/可路
 | zhihu / anysearch | 中文观点 / 通用中文检索 | 免 key |
 | fred / eurostat / eu_opendata / worldbank / fr_opendata | 欧美官方统计 | 需各自 key；未配置时 argo 会给出原因 |
 
-`intent macro` 取数顺序：**FRED 结构化净流动性优先**（`sources/fred.py`，有 key 走官方 API、
-无 key 走 fredgraph.csv），失败或取不到净流动性时才降级为 `info --engine nbs_stats` 检索兜底。
+`intent macro` 按查询分流取数顺序：
+- **中国宏观**（GDP/CPI/PPI/PMI/社融/M2/工业增加值/固投/社零 + 10 年期国债收益率）：`china_macro` 结构化优先（`sources/china_macro.py`，东财数据中心 + 央行官网，免 Key），失败降级 ttskill，再降级 argo 检索（默认 nbs_stats）。
+- **美国/流动性**：**FRED 结构化净流动性优先**（`sources/fred.py`，有 key 走官方 API、无 key 走 fredgraph.csv），输出 `net_liquidity` 与按维度分组的 `groups`（流动性、收益率曲线、信用利差、货币供应、通胀、就业、美元指数）；失败降级 ttskill，再降级 argo 检索。
+- **加密流动性**：`open_macro`（DefiLlama 稳定币）优先，失败降级 argo（默认 defillama）。
+
+argo 兜底引擎按查询关键词提示（人民币汇率走 cfets、商品期货走 shfe、降息概率走 polymarket、稳定币走 defillama、美股估值走 finviz、全球数据走 worldbank），未命中时中国默认 nbs_stats、美国默认 eastmoney。
 
 ---
 
@@ -121,7 +125,7 @@ export HITHINK_FINANCE_API_KEY=你的_key
 ```
 
 启用能力：`invest-cli stock`（A 股）、`invest-cli fund`。港股、自然语言选股、美股不走此源。
-A 股个股降级链：Wind（透传）→ 同花顺 → 东财。基金 intent：盈米 → 同花顺 → 东财。
+A 股个股自动快照链：同花顺 → 东财 → yfinance → 腾讯（`datasources` 的 `_chains` 为准）。Wind 无 `stock()` 方法，不在自动链内，仅经 `invest-cli wind` 透传人工调用。基金 intent：盈米 → route 快照（同花顺 → 东财）→ 妙想兜底。
 名称消歧走官方 search，禁止猜测 `.SH` / `.SZ` / `.OF`。null 不补零。跨源禁止混字段。
 
 ### 东方财富（A股/港股/基金快照、选股）
@@ -140,7 +144,7 @@ uv pip install yfinance
 
 启用能力：`invest-cli us`（yfinance 全量快照：估值/财务/评级）。
 
-**Bitget rToken 报价兜底**（无需配置）：公开行情 API，stdlib 即可。未装 yfinance 或取数失败时，`invest-cli us` / `intent deep us` 自动回退，输出为 USDT 代币价（`quote_type=rtoken`），**不是**美股交易所官方报价。美股行情降级链：**yfinance → 腾讯行情 → Tiingo → bitget**（Wind 只走 `invest-cli wind` 透传，不在快照链上，运行时链以 `invest-cli datasources` 的 `_chains` 为准）。
+**美股快照降级链**（以 `invest-cli datasources` 的 `_chains` 为准）：**yfinance → FMP → 腾讯行情 → Tiingo（EOD 收盘口径）**。Bitget rToken（USDT 代币价、`quote_type=rtoken`，**不是**交易所官方报价）已于 2026-10-11 移出默认链，不再自动回退；Wind 只走 `invest-cli wind` 透传，不在快照链上。
 
 ### Tiingo（美股 EOD：官方收盘价/复权历史/估值序列，免费档）
 
@@ -214,8 +218,9 @@ export FMP_API_KEY=...   # 或用户级文件 ~/.config/invest-cli/fmp.env（FMP
 - **错误形态**：缺/坏 key → 401；付费端点 → 402 "Restricted Endpoint"；
   **查无此票 → 也是 402**（"Premium Query Parameter"），适配器按文案分流成「未找到标的」；
   超限 → 429 文案里带 250 次/天
-- **定位**：深取专项（priority 46，sec_edgar 旁边），**不进快照链**——250 次/天
-  扛不住日常兜底消耗，一次深取 3-5 个请求。与 sec_edgar 分工：sec 原文级（官方免费），
+- **定位**：深取为主、兼 `us` 快照链第二位（priority 38，`yfinance(40) > fmp(38) > tencent(37) > tiingo(36)`）——
+  yfinance 不可达时优先由 FMP 承接基本面快照（TTM 比率 + 评级 + 公司概况）；未配 key 或配额耗尽时自动降级。
+  免费档 250 次/天，一次深取 3-5 个请求。与 sec_edgar 分工：sec 原文级（官方免费），
   fmp 加工好的比率/评级/预测；与 yfinance/Tiingo 数字交叉验证
 
 ### CN 市场结构（`cn` 子命令：westock 高频五个 + 巨潮检索）
@@ -235,15 +240,64 @@ invest-cli cn report 600519 --limit 20       # 研报列表
 - 代码归一：逗号分隔多代码逐个归一（`600519,000858` → `sh600519,sz000858`），中文名可直用
 - 收敛登记：`invest-cli capabilities westock` 列已收敛的五个；长尾 40+ 子命令仍走 `invest-cli westock <子命令>` 透传（chip/lhb/events/industry-chain…）
 
+### A股盘中微观结构与资金/两融/分红（`intraday` 子命令，统一 DTO）
+
+```bash
+invest-cli intraday 601398 --json                                  # 默认：盘口 + 逐笔 + 分钟资金流
+invest-cli intraday 601398 --sections daily_flow,margin,dividend   # 日度资金 / 两融 / 分红（东财直连优先）
+invest-cli intraday 515080 --sections dividend                     # ETF/基金分红
+invest-cli intraday 600519 --sections all --json                   # 六块全取
+```
+
+- **定位**：吸收 cn-market-data 的独家微观能力并补上类型化契约；`data` 按区块分：
+  `order_book`、`ticks`、`minute_flow`、`daily_flow`、`margin`、`dividend`（默认仅前三块）
+- **统一信封**：`{ok, source, as_of, volume_unit, data, error, meta}`；`volume_unit` 固定「股」
+  （挂单量/分笔量原为「手」，已 ×100），金额单位「元」；`meta.data_as_of` 给各块数据时间
+- **数据路径与回退链**：
+  - 盘口 / 逐笔 = 腾讯免鉴权（qt 五档下标 9..28；逐笔分页从**末页**倒取最新成交，非 p=0 旧成交）
+  - 分钟资金流 = 东财免 key（push2 fflow kline，klt=1）
+  - 日度资金流 = 东财免 key（push2his fflow daykline）→ 失败回退 westock `fund flow`（markdown 解析成同一 DTO）
+  - 两融 = 东财免 key（datacenter-web `RPTA_WEB_RZRQ_GGMX`）→ 失败回退 westock `fund margin`
+  - 分红 = 东财免 key（个股 `RPT_SHAREBONUS_DET`、ETF/基金 `RPT_F10_FUND_DIVIDEND`）→ 失败回退 westock `dividend`
+  - 回退成功时载荷带 `fallback_from` / `fallback_error` 留痕；markdown 只用于终端渲染，JSON 恒为 DTO
+- **错误语义**：
+
+  | 情形 | 行为 |
+  |------|------|
+  | 无效代码（空、非沪深 A 股/ETF、无法解析的名称） | `ok=false`，`source="invest-cli"`，**不发起任何网络请求**，`error` 说明期望 `sh######/sz######` |
+  | 上游正常返回空序列（休市/未开盘/无分红） | 该区块 `ok=true`，列表为空，`note` 说明原因；不把空当故障，也不伪造数据 |
+  | 上游响应缺 `data`/`klines` 或传输失败 | 该区块 `ok=false`，`error` 保留上游原因（区分「答了但为空」与「没答上来」） |
+  | 东财 + westock 双源失败（日度资金/两融/分红） | 该区块 `ok=false`，`error` 同时包含两边原因（`东财: …；westock: …`） |
+  | 单个区块失败（多区块请求） | 顶层 `ok=false`、退出码 1、`error` 汇总失败区块；**成功区块仍保留在 `data`**，`meta.sections` 给逐块状态 |
+- **缓存**：盘口 3s / 逐笔 5s / 分钟资金流 15s / 日度资金与两融 300s / 分红 3600s；只缓存成功结果
+- **能力登记**：`data-sources.yaml` 中 tencent 的 `coverage` 增 `order_book,ticks`，eastmoney 的 `coverage` 增
+  `minute_flow,daily_flow,margin,dividend`；这些能力经 `intraday` 直取，不进 route 快照链（`route_kinds` 不变）
+- **与 westock 的关系**：`westock fund flow` / `fund margin` / `dividend` 仍可透传，但 JSON 是 markdown 表格
+  原文；`westock dividend` 对 ETF 空标题输出已改为 `ok=false`（不再假成功），需要 ETF 分红走 `intraday`
+
 ### FRED（宏观时序，可选 key）
 
 ```bash
-invest-cli intent macro            # 净流动性三序列（WALCL/TGA/ON RRP）+ SOFR
+invest-cli intent macro            # 净流动性 + 14 条分组宏观序列（7 组）
 ```
 
+- 净流动性公式只用 WALCL − WDTGAL − RRPONTSYD；其余序列（SOFR、WRESBAL、DGS10、DGS2、T10Y2Y、BAMLH0A0HYM2、M2SL、CPIAUCSL、UNRATE、ICSA、DTWEXBGS）只进 `groups` 与 `series_detail`，不参与公式
+- 任一序列失败时 `series_errors` 记录该条、`groups` 里该条 `value` 为 `null`，其他组照常返回，且不写缓存
 - 有 `FRED_API_KEY`（环境变量或 `~/.config/invest-cli/fred.env`）：走官方 API
 - 无 key：自动回退 `fredgraph.csv` 免 key 通道（同源同口径，内置 3 次重试）；输出 `transport` 字段标注走了哪条通道
 - 长期使用建议免费注册 key（https://fred.stlouisfed.org/docs/api/api_key.html ，约 2 分钟）
+
+### 中国宏观（免 Key，东财数据中心 + 央行官网）
+
+```bash
+invest-cli intent macro "中国 PMI 社融 CPI" --json   # 9 类指标 + 10 年期国债收益率，各最近 6 期
+```
+
+- 指标：GDP、CPI、PPI、PMI、社融、M2、工业增加值、固定资产投资、社会消费品零售总额，以及中债国债收益率曲线（10Y/2Y/5Y/30Y 与 10Y−2Y 利差）
+- 东财数据中心公开报表（`datacenter-web.eastmoney.com`）取 8 类指标与国债收益率；社融取央行官网统计表（存量万亿元 + 同比增速 + 增量亿元，东财无社融报表）
+- 输出沿用 `{source, kind, ok, data, error}` 信封：`data.as_of` 给各指标最新期次，`data.latest` 给最新一期，`data.series` 给最近 6 期，`data.errors` 记部分失败项；全部失败返回 `ok=false`
+- 缓存 6 小时，只缓存成功结果；可用性探测（`invest-cli doctor`）真实取一条 CPI 观测，东财不可达时判不可用
+- 失败自动降级 ttskill（`TTFUND_MACRO_DATA`），再降级 argo `nbs_stats` 检索
 
 ### 万得 Wind（机构级，直连 MCP）
 
@@ -286,7 +340,7 @@ invest-cli 只暴露两处入口，Agent 不直接管理 37 个业务包：
 export SFG_MCP_TOKEN=<你的Token>     # 或写入 ~/.config/invest-cli/sfg.env
 ```
 
-启用能力：`invest-cli sfg <别名> --input '<json>'`（`--list` 看 37 个别名）与
+启用能力：`invest-cli sfg <别名> --input '<json>'`（`--list` 看 34 个语义别名；上游共 45 个工具）与
 `invest-cli intent sfg "<查询>"`（单只→档案，多只→组合诊断）。
 
 - 协议是**会话式** Streamable HTTP：initialize 后必须回带 `mcp-session-id`，

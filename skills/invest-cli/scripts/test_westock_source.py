@@ -195,6 +195,20 @@ def test_legit_non_table_outputs_are_not_blocked(fake_cli):
         assert res["ok"] is True, f"真实数据被误伤: {out[:40]!r}"
 
 
+def test_heading_only_output_is_rejected(fake_cli):
+    """只有 markdown 标题行的空壳输出不是数据。
+
+    实测 `westock dividend sh515080`（ETF）输出 "\\n#### sh515080\\n\\n"，rc=0、
+    非空、无表格；旧实现返回 ok=True，调用方以为查到了分红。判据收窄到「所有
+    非空行都是 # 标题」，带正文的空结果（上一用例）不受影响。
+    """
+    calls, state = fake_cli
+    state["proc"] = _FakeProc(rc=0, out="\n#### sh515080\n\n")
+    res = westock.call(["dividend", "sh515080"])
+    assert res["ok"] is False, "空标题输出被当成了成功结果（假成功）"
+    assert "只返回了标题" in res["error"]
+
+
 def test_table_data_is_not_mistaken_for_a_notice(fake_cli):
     """真数据（markdown 表格）不能被通告判据误伤。"""
     calls, state = fake_cli

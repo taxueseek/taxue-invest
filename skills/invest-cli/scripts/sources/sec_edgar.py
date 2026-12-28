@@ -131,7 +131,9 @@ def _http_json(url: str, timeout: int = DEFAULT_TIMEOUT) -> Any:
     last: Optional[Exception] = None
     for attempt in range(RETRIES):
         try:
-            with guarded_open(req, timeout, allowed_host=("www.sec.gov", "data.sec.gov")) as resp:
+            with guarded_open(
+                req, timeout, allowed_host=("www.sec.gov", "data.sec.gov", "efts.sec.gov")
+            ) as resp:
                 return json.loads(resp.read().decode("utf-8", errors="replace"))
         except urllib.error.HTTPError as e:
             last = e
@@ -362,6 +364,13 @@ def _cached_text(url: str, ttl_hours: float) -> str:
     return text
 
 
+def _query_terms(query: str) -> list[str]:
+    """优先保留双引号短语（如 "odd lot"），避免拆成 "shares" 命中首页标题。"""
+    phrases = [p.strip() for p in re.findall(r'"([^"]+)"', query or "") if p.strip()]
+    rest = re.sub(r'"[^"]*"', " ", query or "")
+    return phrases + [w for w in rest.split() if w]
+
+
 def _snippet_for(url: str, terms: list[str]) -> Optional[str]:
     """从申报原文抽取命中段落；抽不到返回 None（绝不编造上下文）。
 
@@ -473,6 +482,144 @@ def filing_search(
             "returned": len(rows),
             "results": rows,
             "note": "命中范围为公司自身申报（EDGAR 全文索引 2001 年起）",
+        },
+        "error": None,
+    }
+
+
+# ── 全市场公告扫描（无代码发现：零股套利/并购/分拆/私有化）──────────────────
+# 与 filing_search 共用 EDGAR EFTS，但省略 ciks 面向全市场检索，并按申报号去重
+# + 按申报日期倒序，避免同一交易的多份附件挤占前排。
+SCAN_PRESETS: dict[str, dict[str, Any]] = {
+    "odd-lot": {
+        "label": "零股套利（要约/换股小额优先条款）",
+        "forms": ["SC TO-I", "SC TO-T", "S-4"],
+        "query": '"odd lot" "100 shares"',
+        "default_days": 90,
+    },
+    "merger": {
+        "label": "并购套利（已签协议收购对价）",
+        "forms": ["DEFM14A", "SC TO-T", "8-K"],
+        "query": '"agreement and plan of merger" "per share"',
+        "default_days": 30,
+    },
+    "spinoff": {
+        "label": "公司分拆（非基本面被迫抛售线索）",
+        "forms": ["10-12B", "8-K"],
+        "query": '"spin-off" "distribution ratio"',
+        "default_days": 60,
+    },
+    "going-private": {
+        "label": "私有化套利（13E-3 要约/退市条款）",
+        "forms": ["SC 13E3"],
+        "query": '"going private" "per share"',
+        "default_days": 90,
+    },
+}
+
+
+def market_filing_scan(
+    preset: str = "",
+    query: str = "",
+    forms: Optional[list[str]] = None,
+    days: int = -1,
+    from_ym: str = "",
+    to_ym: str = "",
+    limit: int = 10,
+    snippets: bool = True,
+) -> dict[str, Any]:
+    """无代码全市场 SEC 公告扫描（定价错配线索初筛）。
+
+    - preset: 预设名（见 SCAN_PRESETS）或空/"custom"（需配合 query）；
+    - 日期窗口：显式传 from_ym/to_ym 优先，否则按 days 回看（-1 时取预设默认值或 30 天）；
+    - 按 (cik, accession) 去重并按 file_date 倒序，确保最新且不同公司的线索排在最前。
+    """
+    preset_key = (preset or "").strip().lower()
+    spec: Optional[dict[str, Any]] = None
+    if preset_key and preset_key != "custom":
+        spec = SCAN_PRESETS.get(preset_key)
+        if spec is None:
+            names = ", ".join(sorted(SCAN_PRESETS))
+            return _err(f"未知扫描预设 {preset!r}（可选：{names}，或用 custom + --search）", kind="market_scan")
+
+    eff_query = (query or "").strip() or (spec["query"] if spec else "")
+    if not eff_query:
+        return _err("检索词为空（请指定 --scan <预设> 或配合 --search 传关键词）", kind="market_scan")
+    eff_forms = [f.strip() for f in (forms or []) if f.strip()] or (list(spec["forms"]) if spec else [])
+
+    from_ym_s, to_ym_s = from_ym.strip(), to_ym.strip()
+    today = datetime.now().strftime("%Y-%m-%d")
+    if from_ym_s or to_ym_s:
+        start = f"{from_ym_s}-01" if len(from_ym_s) == 7 else (from_ym_s or "2001-01-01")
+        end = f"{to_ym_s}-31" if len(to_ym_s) == 7 else (to_ym_s or today)
+    else:
+        eff_days = (spec["default_days"] if spec else 30) if days < 0 else days
+        start = _cutoff_date(eff_days) if eff_days > 0 else "2001-01-01"
+        end = today
+
+    params: dict[str, str] = {
+        "q": _fts_quote(eff_query),
+        "dateRange": "custom",
+        "startdt": start,
+        "enddt": end,
+    }
+    if eff_forms:
+        params["forms"] = ",".join(eff_forms)
+    url = FTS_URL + "?" + urllib.parse.urlencode(params)
+    try:
+        payload = _cached_json(f"scan_{url}", url, ttl_hours=1)
+    except RuntimeError as e:
+        return _err(str(e), kind="market_scan")
+
+    raw_hits = ((payload.get("hits") or {}).get("hits")) or []
+    total = ((payload.get("hits") or {}).get("total") or {}).get("value")
+
+    # 按 (cik, accession) 去重，保留每份申报的首个命中，再按申报日倒序
+    seen_keys: set[tuple[str, str]] = set()
+    deduped: list[dict[str, Any]] = []
+    for h in raw_hits:
+        src = h.get("_source") or {}
+        _id = str(h.get("_id") or "")
+        accn, _, doc = _id.partition(":")
+        hit_cik = str((src.get("ciks") or [""])[0])
+        key = (hit_cik, accn or _id)
+        if key in seen_keys:
+            continue
+        seen_keys.add(key)
+        deduped.append({
+            "cik": hit_cik,
+            "display_name": (src.get("display_names") or [""])[0],
+            "form": src.get("form") or src.get("file_type") or "",
+            "file_type": src.get("file_type") or "",
+            "filing_date": src.get("file_date") or "",
+            "accession": accn,
+            "doc": doc,
+            "url": _filing_url(hit_cik, accn, doc) if hit_cik and accn and doc else "",
+            "snippet": None,
+        })
+    deduped.sort(key=lambda r: (r["filing_date"], r["accession"]), reverse=True)
+    rows = deduped[:max(1, min(limit, FTS_MAX_SIZE))]
+    terms = _query_terms(eff_query)
+    if snippets:
+        for i, row in enumerate(rows[:SNIPPET_TOP]):
+            if row["url"]:
+                row["snippet"] = _snippet_for(row["url"], terms)
+    return {
+        "source": "sec_edgar",
+        "kind": "market_scan",
+        "ok": True,
+        "data": {
+            "preset": preset_key or "custom",
+            "preset_label": spec["label"] if spec else "自定义全市场扫描",
+            "query": eff_query,
+            "forms": eff_forms,
+            "start_date": start,
+            "end_date": end,
+            "total_hits": total,
+            "deduped_hits": len(deduped),
+            "returned": len(rows),
+            "results": rows,
+            "note": "全市场 EDGAR 公告初筛（按申报号去重、日期倒序）；线索需经原始条款与六问证伪核验",
         },
         "error": None,
     }

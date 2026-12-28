@@ -17,6 +17,10 @@
 另有一项条件检查：DSH 插件的 Node 测试（插件命令面与 CLI dispatch 的一致性门禁）。
 有 node 就跑，没有就 SKIP——插件是可选装机面，不该把纯 Python 环境卡死。
 
+再补运行时面：invest-cli doctor 的 symlinks 面（注册根软链是否 resolve 回真源）。
+该面在公开仓形态下自动 PASS，在本机软链形态下 FAIL 即发布阻断——
+否则「仓库全绿但宿主读不到技能」会再次溜过去（2026-12 实测复现）。
+
 用法：
     ./.venv/bin/python scripts/check.py
 """
@@ -121,6 +125,20 @@ def main() -> int:
         ))
     else:
         print("\n== dsh-plugin tests\nSKIP：未安装 node 或无插件目录")
+
+    # 运行时注册面：doctor 的 symlinks 检查函数直调（不走子进程，避免与上面的
+    # pytest 结果重复计费；公开仓形态返回 PASS/SKIP，不误伤）。
+    try:
+        from cmd_doctor import check_symlinks  # type: ignore
+
+        status, _detail = check_symlinks()
+        ok_sym = status != "fail"
+        print(f"\n== doctor symlinks\n{_detail}（{status}）")
+        print(("PASS " if ok_sym else "FAIL ") + "doctor symlinks", flush=True)
+        results.append(ok_sym)
+    except Exception as e:  # 导入失败即红，不静默跳过
+        print(f"\n== doctor symlinks\nFAIL：无法导入 check_symlinks: {e}")
+        results.append(False)
 
     ok = all(results)
     print("\ncheck:", "PASS" if ok else "FAIL")

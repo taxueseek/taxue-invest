@@ -95,7 +95,8 @@ def test_no_legacy_duplicate_masks_router() -> None:
 # 「已归档路由」「维护」这类历史记录里，是正确内容）。
 
 INVEST_FAMILY = ("invest", "invest-stock", "invest-fund", "invest-asset", "invest-allocation",
-                 "invest-discuss", "invest-macro", "invest-analyst", "invest-cli")
+                 "invest-discuss", "invest-macro", "invest-analyst", "invest-cli",
+                 "invest-enterprise", "invest-pool", "invest-risk")
 
 # 历史上真实存在、已被合并/归档的技能名（会出现在归档记录里，允许出现）
 _ARCHIVED = frozenset({

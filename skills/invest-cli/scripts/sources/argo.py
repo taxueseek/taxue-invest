@@ -33,6 +33,16 @@ _UNKNOWN_ENGINE_MARK = "未知引擎"
 ENGINE_LIST_TTL = 3600.0
 
 
+def _argo_python(search_py: Path) -> str:
+    """优先使用 argo 自带 .venv 解释器（含 PyYAML 等依赖），缺失时回退 python3。"""
+    root = search_py.parent.parent
+    for rel in (".venv/bin/python", ".venv/Scripts/python.exe"):
+        cand = root / rel
+        if cand.is_file():
+            return str(cand)
+    return "python3"
+
+
 def known_engines() -> Optional[set[str]]:
     """向 argo 要一次合法引擎清单（磁盘缓存 1h）。
 
@@ -57,7 +67,7 @@ def known_engines() -> Optional[set[str]]:
         return {str(x) for x in hit}
     try:
         proc = subprocess.run(
-            ["python3", str(p), "--list-engines", "--json"],
+            [_argo_python(p), str(p), "--list-engines", "--json"],
             capture_output=True, text=True, timeout=CALL_TIMEOUT,
         )
     except (subprocess.TimeoutExpired, OSError):
@@ -131,9 +141,10 @@ def search(query: str, engine: str = DEFAULT_ENGINE, limit: int = 5) -> dict:
     known = known_engines()
     if known is not None and engine not in known:
         return _unknown_engine_error(engine, p)
-    # --max-results 必须透传：argo 默认只返回 5 条，不传则 limit>5 被静默截断
-    cmd = ["python3", str(p), query, "--engine", engine,
-           "--max-results", str(max(1, int(limit))), "--json"]
+    # --max-results 必须透传：argo 默认只返回 5 条，不传则 limit>5 被静默截断；
+    # 所有选项放在 `--` 之前，确保 `-5% 回调` 等横杠开头的财经查询不被误判为参数。
+    cmd = [_argo_python(p), str(p), "--engine", engine,
+           "--max-results", str(max(1, int(limit))), "--json", "--", query]
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=CALL_TIMEOUT)
     except (subprocess.TimeoutExpired, OSError) as e:

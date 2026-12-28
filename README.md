@@ -1,11 +1,12 @@
-# Invest 系列：你的 AI 投资研究助手
+# Invest 系列：投资分析指南
 
 买基金像请管家，买股票像合伙做生意。不懂的人、不靠谱的人、要价太高的人，都不能托付。
 
-**不买昂贵的金融终端，也能做机构级的投资调研。** 这个工具帮你把复杂的研究拆成三件核心小事：**看清投的是什么，判断值不值得投，确定价格合不合适**。
+这个工具帮你三件事：**看清投的是什么，判断值不值得投，确定价格合不合适**。
 
-- **零配置就能开跑**：内置腾讯实时行情、SEC 美股财报、FRED 宏观数据与 yfinance 等免费通道，装上就能直接分析；如果你有同花顺、东方财富、Wind、盈米等账号，也可按需接入更深度的数据。
-- **11 套专业分析框架**：覆盖个股、基金、选基、可转债/债券/商品/REITs、资产配置、风险管理、企业信用、宏观温度与“多位投资大师圆桌会诊”。
+**支持一组可插拔数据源（API）与 10 个分析方法论技能**（另有主入口 `invest` 路由、数据层 `invest-cli` 与呈现层 `mx-templates`，见下文成员表）：
+- **数据源**：免 Key 源（腾讯行情 / SEC EDGAR / FRED / yfinance）+ 配置启用源（同花顺 / 东方财富 / 妙想 / FMP / Tiingo / Wind / 盈米 / 见基行事 MCP / 天天基金官方 ttskill / 易方达指数直通车）+ 长尾能力（腾讯微证券 40+ 子命令 / 华泰柏瑞 ETF）
+- **方法论**：覆盖个股、基金、选基、单一资产（债/转债/商品/REITs）、资产配置、风险管理、企业深度、宏观环境、机构级产出、多视角会诊
 
 ---
 
@@ -15,57 +16,62 @@
 npx skills add taxueseek/taxue-invest
 ```
 
-安装后直接用大白话问 Claude：
+安装后直接问 Claude：
 - "这只基金怎么样？"
 - "分析一下茅台"
 - "黄金能买吗？"
 - "让大师们看看这只股"
 
-系统会自动识别你想查什么标的、处于什么阶段，并进入对应的分析流程。
+系统会自动识别你要分析什么，进入对应的分析流程。
 
-> **注意**：这个工具只是帮你理清思路、查准数据，不构成投资建议，也不保证赚钱。买不买永远是你自己的决定。
+> **注意**：这个工具只是帮你理清思路，不是投资建议，也不保证赚钱。用它分析后，买不买都是你自己的决定。
 
 ---
 
-## 支持的数据源（按需启用）
+## 支持的数据源（API）
 
-**不配任何 API Key 也能完整分析**（可通过免 Key 通道、公开检索与你提供的材料工作）；如果你手头有专业金融数据源，填上密钥即可解锁更细致的财务指标与基金数据（完整清单见 `data-sources.yaml` 或运行 `invest-cli datasources`）。
+装上就能用**判断框架**。不配任何 API 也能分析（公开检索 + 你提供的材料 + 免 Key 取数通道）。数据源清单以 `data-sources.yaml` 为唯一真源（下表为常用源；全量与实时可用性跑 `invest-cli datasources`），按启用方式分三档；取数与下判断分离：
 
-### 免 Key（装上直接用）
+### 免 Key（装上即用）
 
-| 数据源 | 它能帮你查什么 |
+| 数据源 | 启用能力 |
 |:-------|:---------|
-| **腾讯行情**（免鉴权） | A 股 / 港股 / 美股 / ETF / 可转债的实时行情与 K 线（`invest-cli quote` / `kline`） |
-| **SEC EDGAR** | 美股官方财报原文（10-K 等历史财务申报，命令 `invest-cli sec`） |
-| **FRED** | 全球宏观流动性与利率指标（免 Key 走官方 CSV 通道，命令 `invest-cli intent macro`） |
-| **yfinance**（Python 包） | 美股综合快照：行情、财务指标与机构评级（`invest-cli us`） |
+| **腾讯行情**（零鉴权） | `invest-cli quote` 多标的实时行情、`kline` K 线；A股/港股/美股/ETF/可转债 |
+| **SEC EDGAR** | `invest-cli sec` 美股财报原文（10-K XBRL + 申报清单） |
+| **FRED** | `invest-cli intent macro` 净流动性三序列（免 Key 走 CSV 通道） |
+| **yfinance**（Python 包） | `invest-cli us` 美股快照（行情 + 财务 + 评级） |
 
-### 配置后启用（已有账号可解锁）
+### 配置后启用
 
-| 数据源 | 配置方式 | 它能帮你查什么 |
+| 数据源 | 配置物 | 启用能力 |
 |:-------|:-------|:---------|
-| **同花顺金融数据服务** | `HITHINK_FINANCE_API_KEY` | A 股与公募基金主力通道，字段全、响应快 |
-| **东方财富** | `EASTMONEY_APIKEY` | A 股/港股与基金快照、自然语言选股（港股推荐通道） |
-| **妙想**（东方财富） | `EM_API_KEY` | 自然语言选股（`screen`）与债券深度分析（`intent deep bond`） |
-| **Financial Modeling Prep** | `FMP_API_KEY` | 美股基本面、一致预期、机构评级与分红（免费档每天 250 次） |
-| **Tiingo** | `TIINGO_API_KEY` | 美股历史日线行情（`invest-cli us <代码> --history`） |
-| **Wind**（万得） | `WIND_API_KEY` | 机构级全市场数据透传（`invest-cli wind`） |
-| **盈米且慢** | `~/.yingmi-skill-cli/config.json` | 基金深度诊断、组合体检与配置方案 |
-| **见基行事（seefundgo）MCP** | `SFG_MCP_TOKEN` | 公募基金深度筛选：多因子选基、基金经理画像、归因与组合体检 |
-| **天天基金官方 ttskill** | 官方登录 | 基金同类排名分位、机构持仓占比、经理在管规模与指数基金横评 |
-| [argo](https://github.com/taxueseek/argo) | 安装 argo | 资讯、舆情与宏观背景检索（多数免 Key，帮结构化数据源省配额） |
+| **同花顺金融数据服务** | `HITHINK_FINANCE_API_KEY` | `stock` / `fund` 的 A 股与公募主路（快、字段全） |
+| **东方财富** | `EASTMONEY_APIKEY` | A 股/港股快照、基金快照、自然语言选股；港股必经此路 |
+| **妙想**（东方财富） | `EM_API_KEY` | `screen` 自然语言选股、`intent deep bond` 债券场景 |
+| **Financial Modeling Prep** | `FMP_API_KEY` | `invest-cli fmp` 美股基本面/一致预期/评级/分红（免费档 250 次/天） |
+| **Tiingo** | `TIINGO_API_KEY` | `invest-cli us <代码> --history` 美股 EOD 历史 |
+| **Wind**（万得） | `WIND_API_KEY` | 机构级数据，`invest-cli wind` 透传 |
+| **盈米且慢** | `~/.yingmi-skill-cli/config.json` | 基金诊断/组合/配置方案（`intent deep fund` / `portfolio` / `plan`） |
+| **见基行事（seefundgo）MCP** | `SFG_MCP_TOKEN` | 公募基金垂直深取（积分制）：多因子选基、经理画像、归因、异步组合体检（`invest-cli sfg` / `intent sfg`） |
+| **天天基金官方 ttskill** | 官方登录 | `fund` 快照深取补充（同类分位/机构占比/经理在管）与 `research etf-rank` 指数横评 |
+| [argo](https://github.com/taxueseek/argo) | 安装 argo | `invest-cli info` 资讯/舆情、宏观检索兜底（多数免 Key，省结构化源配额） |
 
-### 进阶工具（可选）
+### 长尾能力
 
-| 数据源 | 配置方式 | 它能帮你查什么 |
+| 数据源 | 配置物 | 启用能力 |
 |:-------|:-------|:---------|
-| **腾讯微证券 CLI** | 安装 westock 二进制 | 40+ 进阶行情命令：筹码分布、龙虎榜、北向资金、两融、一致预期、ESG 与可转债条款等 |
+| **腾讯微证券 CLI** | 安装 westock 二进制 | `invest-cli westock` 40+ 子命令：筹码/龙虎榜/陆股通/北向/两融/一致预期/ESG/机构评级/产业链/板块估值/可转债条款 |
 
-- **数据与判断分开，不瞎编数字**：底层 CLI 只负责把真实数据抓回来并标明出处，后续的估值、排雷和逻辑推演全部交给 `invest-*` 分析框架完成。
-- **与 argo 配合更省配额**：同花顺 / Wind / 盈米等负责查“精确财务数字”，新闻舆情与宏观背景优先交给 [argo](https://github.com/taxueseek/argo) 检索；未安装 `argo` 时会自动跳过，不影响基础分析。
-- **引擎名透明透传**：`argo` 内置 250+ 搜索引擎且持续更新，`invest-cli` 不再维护容易过时的本地白名单，直接透传并在输错时给出提示，避免出现“找不到却静默返回空结果”的坑。
+**取数与判断分离**：数据层只负责「把数取回来并标明来源」，判断由 `invest-*` 框架完成。
+**零配置也能跑**：不配任何 Key，仍可用 `sec`（SEC EDGAR 官方）、`us`（yfinance）、`intent macro`（FRED）三条免 Key 通道。
 
-详细配置与排错见 **[docs/data-sources.md](docs/data-sources.md)**。密钥请保存在本机环境变量或安全存储中，切勿提交到 Git；本工具不涉及任何券商交易功能。
+**和 argo 的分工**：盈米 / Wind / 同花顺 / 东财管「精确数值」，argo 管「检索资讯」——资讯、舆情、宏观背景优先走 argo 省配额，结构化源失败时也由它兜底（结果需核验）。argo 是可选项，没装则自动跳过，不影响其他能力。
+
+**引擎名不再由 invest-cli 维护白名单**：argo 自带 250+ 引擎且随版本演进，本地名单必然漂移（曾出现名单里的引擎已不存在 → 用户拿到「0 结果 + ok=true」的静默空答复）。现在引擎名原样透传，传错会明确报错并给出清单命令。
+
+详细步骤与排错见 **[docs/data-sources.md](docs/data-sources.md)**。
+
+密钥只放本机环境变量或官方安全存储，不要提交到 Git。本仓库不提供券商交易，也不捆绑第三方基金聚合站 skill。
 
 ---
 
@@ -107,7 +113,7 @@ npx skills add taxueseek/taxue-invest
 
 ## 覆盖的分析能力
 
-11 个方法论技能，覆盖各类分析场景。v3.0 起方法论大幅补强，并按分析对象分层：
+10 个方法论技能（`invest-cli` 为数据层，单列在表末），覆盖各类分析场景。v3.0 起方法论大幅补强，并按分析对象分层：
 
 | 你要分析 | 路由到 | 核心问题 | 适用市场 |
 |:--------|:-------|:---------|:---------|
@@ -173,15 +179,18 @@ npx skills add taxueseek/taxue-invest
 
 ---
 
-## v3.2.2 增量（本版）：金融口径收口 + 新源定编 + 单源治理 + 验收自动化
+## v3.4.0 增量（本版）：确定性计算 + 中国宏观免 Key 源 + SEC 全市场扫描 + 委托单契约 + 加载瘦身
 
-从 v3.1 到 v3.2.2 完成多轮架构与金融口径治理，全面收口数据源编排、安全底座与自动化门禁。
+相对 v3.2.2 的增量（含 v3.3.0 盘中微观结构，2026-12-04 → 12-27）：
 
-**相对 v3.1 改进与新增能力：**
-- **金融口径与跨资产路由收口**：美股默认快照链改为 `yfinance > fmp > tencent > tiingo`（`bitget` USDT 代币价移出默认股票快照链）；港股链优化为 `eastmoney > tencent > yfinance`；`intent macro` 按中美地区分流；`intent deep bond` 补齐 `wind → mxds` 降级链；`intent deep fund` 定型为 `盈米诊断 → route 结构化快照 → 妙想兜底`
-- **新增数据源与能力发现**：接入见基行事（seefundgo）公募基金 MCP（`invest-cli sfg` / `intent sfg`，积分制，专攻多因子选基与异步组合体检 420s 轮询，纯关键词搜基金直走盈米省积分）与华泰柏瑞 ETF（`invest-cli htbr`）；`capabilities` 覆盖 `yingmi`/`ttskill`/`westock`/`sfg`/`htbr`；新增 `research etf-rank` 指数基金横评与 `invest-recap-card` 复盘卡片
-- **单源治理与安全底座**：SSRF 四层闸统一至 `sources/_http.py`（AST 门禁锁死）；信封与健康状态词收口至 `sources/envelope.py`；命令与 DSH 插件元数据收口至 `command_registry.py`；新增 `INVEST_CLI_DISABLE_SOURCES` 停用集与 DSH 面板开关墙；`mx-data` 场景状态机单源化；依赖收口至 `pyproject.toml` + `uv.lock`
-- **验收自动化与可观测性**：新增 `invest-cli doctor` 六面自检、运行时 `usage_log` 账本与空结果基线预警、`check.py` 全量门禁（770 条 Python 单测 + 30 条 DSH 插件单测 + ruff F821/F401 + 版本记账与派生校验）
+- **新增 `invest-cli calc` 确定性排雷与估值**：F-Score / 杜邦 / ROIC / Reverse DCF / 组合风险——能算的数交给代码，不靠模型口算
+- **新增 `invest-cli intraday` 盘中微观结构**：五档盘口 / 逐笔成交 / 分钟与日度资金流 / 两融 / 个股与 ETF 分红，统一 DTO 信封；东财免 Key 优先、westock 兜底；无效代码零网络请求
+- **新增 `invest-cli bundle` 多源并发聚合**：单进程并发聚合企业 / 行业 / 个股 / 基金 / 宏观多槽位数据
+- **新增 `china_macro` 中国宏观结构化源（免 Key）**：GDP / CPI / PPI / PMI / M2 / 工业增加值 / 固投 / 社零 + 中债 10Y 国债收益率曲线 + 央行社融，9 类指标各最近 6 期；FRED 序列扩至 14 条按 7 维度分组；新增 `open_macro` 免 Key 转债与加密流动性源
+- **SEC 全市场公告扫描 + 错配六问证伪**：`invest-cli sec` 扩全市场公告扫描；`invest-discuss` 新增错配六问证伪清单
+- **AI 投研委托单契约**：四份弱描述补「工种 / 何时不用我 / 与最近邻区别」；根 `invest` 加观点题降级、模糊词反向提问与统一收尾契约（未提及、标源、末尾三问）；新增 `delegation-book`（红旗体检、逻辑 X 光、单基锻体调用卡）
+- **三层加载瘦身**：`invest-cli` / `mx-mcp-install` / `docs/data-sources.md` 净删约 1100 行；新增 3 个报告模板（`allocation_plan` / `fund_pool_report` / `risk_diagnosis`）
+- **验收基线**：`check.py` 全绿（840 条 Python 单测 + 30 条 DSH 插件单测 + ruff F821/F401 + 版本记账与派生校验）
 
 **默认关闭功能的打开方式：**
 - live 联网用例：`pytest -m live`（个别另有 `INVEST_LIVE=1` 二道门）
@@ -191,6 +200,18 @@ npx skills add taxueseek/taxue-invest
 **相关依赖：**
 - Python 3.9+（`uv sync` 或 `pip install -r skills/invest-cli/requirements.txt`，含 PyYAML / yfinance / cryptography）
 - 可选：`openpyxl`（`tenure --excel` 导出，缺失时自动降级 CSV）、Node.js 18+（DSH 插件）
+
+**v3.2.2（金融口径收口 + 新源定编 + 单源治理 + 验收自动化）与更早版本的完整增量说明见下方 Version History 与 CHANGELOG。**
+
+## v3.2.2 增量（上一版）：金融口径收口 + 新源定编 + 单源治理 + 验收自动化
+
+从 v3.1 到 v3.2.2 完成多轮架构与金融口径治理，全面收口数据源编排、安全底座与自动化门禁。
+
+**相对 v3.1 改进与新增能力：**
+- **金融口径与跨资产路由收口**：美股默认快照链改为 `yfinance > fmp > tencent > tiingo`（`bitget` USDT 代币价移出默认股票快照链）；港股链优化为 `eastmoney > tencent > yfinance`；`intent macro` 按中美地区分流；`intent deep bond` 补齐 `wind → mxds` 降级链；`intent deep fund` 定型为 `盈米诊断 → route 结构化快照 → 妙想兜底`
+- **新增数据源与能力发现**：接入见基行事（seefundgo）公募基金 MCP（`invest-cli sfg` / `intent sfg`，积分制，专攻多因子选基与异步组合体检 420s 轮询，纯关键词搜基金直走盈米省积分）与华泰柏瑞 ETF（`invest-cli htbr`）；`capabilities` 覆盖 `yingmi`/`ttskill`/`westock`/`sfg`/`htbr`；新增 `research etf-rank` 指数基金横评与 `invest-recap-card` 复盘卡片
+- **单源治理与安全底座**：SSRF 四层闸统一至 `sources/_http.py`（AST 门禁锁死）；信封与健康状态词收口至 `sources/envelope.py`；命令与 DSH 插件元数据收口至 `command_registry.py`；新增 `INVEST_CLI_DISABLE_SOURCES` 停用集与 DSH 面板开关墙；`mx-data` 场景状态机单源化；依赖收口至 `pyproject.toml` + `uv.lock`
+- **验收自动化与可观测性**：新增 `invest-cli doctor` 六面自检、运行时 `usage_log` 账本与空结果基线预警、`check.py` 全量门禁（770 条 Python 单测 + 30 条 DSH 插件单测 + ruff F821/F401 + 版本记账与派生校验）
 
 **v3.1（数据源适配器迭代 + 测试扩充 + 美股支持）与 v3.0（三层架构 + 推理档位）的完整增量说明见下方 Version History 与 CHANGELOG。**
 
@@ -358,6 +379,9 @@ invest-cli kline 600519 --period day # K 线（腾讯原生快路径，年线按
 invest-cli westock chip 600519   # 腾讯微证券长尾能力透传（40+ 子命令）
 invest-cli sec AAPL              # 美股财报原文（SEC EDGAR，免费无 Key）
 invest-cli screen "市盈率低于10的银行股"   # 自然语言选股
+invest-cli intraday 600519       # 盘中微观结构：五档盘口/逐笔/分钟资金流（--sections all 全取）
+invest-cli calc health 600519    # 确定性排雷：F-Score/杜邦/ROIC（另有 calc rdcf / calc risk）
+invest-cli bundle stock-deep 600519  # 单次并发聚合多槽位数据（enterprise/industry/stock-deep/fund-deep/macro）
 invest-cli intent macro          # 宏观：净流动性三序列（免 Key 通道）
 invest-cli info 茅台             # 资讯/舆情（走 argo）
 invest-cli datasources           # 排查「为什么没数据」：各源可用性与默认快照链
@@ -489,18 +513,25 @@ invest-cli datasources           # 排查「为什么没数据」：各源可用
 
 ```
 docs/
-└── data-sources.md            # 可选数据源：配置后启用
+└── data-sources.md            # 可选数据源：配置后启用（链序以 invest-cli datasources 为准）
 skills/
-├── invest/                    # 主入口：自动识别标的类型
+├── invest/                    # 主入口：路由 + 推理档位（_shared 为跨成员细则真源）
 ├── invest-stock/              # 个股分析（三关审查/四维评分/机构深度/港A增强）
-├── invest-fund/               # 基金分析（场景路由）
+├── invest-fund/               # 基金分析（场景路由 A/B/C/E/F/G/H）
 ├── invest-asset/              # 单品种资产：债券/可转债/商品（含黄金十维度）/REITs
 ├── invest-allocation/         # 资产配置
+├── invest-pool/               # 基金池构建与选基
+├── invest-risk/               # 风险认知与纪律系统
+├── invest-enterprise/         # 企业深度（15 板块：治理/财务/信用/司法）
 ├── invest-macro/              # 宏观与市场环境（流动性/情绪/底部信号）
 ├── invest-discuss/            # 大师会诊（多视角验证）
 ├── invest-analyst/            # 机构级内容产出（IC 研报/纪要/一致预期/日报）
-└── invest-cli/                # 数据层：CLI + 多源适配器 + 回归测试
-    └── docs/                  # 数据源说明 + 性能与缺陷治理报告（实测数据与复现方式）
+├── invest-recap-card/         # 大盘复盘卡片与长图生成（直达触发，无主入口路由行）
+├── invest-cli/                # 数据层：CLI + 多源适配器 + 回归测试
+│   └── docs/                  # 数据源能力矩阵（现行文档，INDEX 为入口）
+├── mx-data/                   # 数据封装层：场景→invest-cli 命令映射
+├── mx-templates/              # 呈现层：14 个报告模板（{{变量}} 占位）
+└── mx-mcp-install/            # 妙想 MCP 多 Agent 安装配置（独立工具，无主入口路由）
 ```
 
 ---
@@ -509,6 +540,8 @@ skills/
 
 | 版本 | 日期 | 变更内容 |
 |:-----|:-----|:---------|
+| v3.4.0 | 2026-12 | 确定性计算 + 中国宏观免 Key 源 + SEC 全市场扫描 + 委托单契约 + 加载瘦身：新增 `calc`（F-Score/杜邦/ROIC/Reverse DCF/组合风险）、`bundle`（多源并发聚合）、`intraday`（盘口/逐笔/资金流/两融/分红，东财免 Key 优先 + westock 兜底）；新增 `china_macro`（9 类指标 + 10Y 国债 + 央行社融，免 Key）与 `open_macro`（转债/加密流动性），FRED 扩至 14 条按 7 维度分组；`sec` 扩全市场公告扫描，`invest-discuss` 增错配六问证伪；AI 投研委托单契约（工种/何时不用我/最近邻区别、观点题降级、统一收尾契约、`delegation-book`）；三层加载净删约 1100 行；测试 840 passed + DSH 30 passed |
+| v3.3.0 | 2026-12 | 盘中微观结构：新增 `invest-cli intraday`（五档盘口复用腾讯 qt 同一响应、逐笔从末页倒取最新、分钟/日度资金流/两融/分红统一 DTO，东财免 Key 优先 + westock 兜底）；修正 westock 空标题假成功；无效代码零网络、单块失败保留成功块；新增 35 条离线用例与 4 条 live 冒烟 |
 | v3.2.2 | 2026-11 | 公开合版发布（汇总 v3.2–v3.8.2）：金融口径收口（美股 `yfinance > fmp > tencent > tiingo`，移出 `bitget` 代币价；港股 `eastmoney > tencent > yfinance`；宏观中美分流；债券 `wind → mxds` 兜底）；接入见基行事（seefundgo）公募基金 MCP（积分制，多因子选基/组合体检 420s 轮询，纯关键词走盈米省积分）与 `htbr`；`capabilities` 纳入 `sfg`/`htbr`；新增 `doctor`、`usage_log`、SSRF AST 门禁、`command_registry` 单源、DSH 开关墙与 `uv.lock`；测试 770 passed + DSH 插件 30 passed |
 | v3.7 | 2026-11 | 隐式状态机显式化（只改结构与判据、不加功能）：**P1 场景状态机单源**——`mx-data/scripts/query_router.py` 的 `SCENARIO_COMMANDS` 此前只承载展示名与命令文本，argv 分支在 `get_data._scenario_cmd()`、取数映射在 `get_data._FETCHERS`，同一场景散在三处；现每个场景在一个表项里定义 `name`/`argv`（含占位）/`route_kind`，两处派生逻辑删除，新增 3 条用例钉住「表 = argv = 取数路由」一致。**P2 阶段编号收口**——`invest-macro` 维度 A/B/D/C 与 `invest-risk` 小节 1/2/5/3/4 的编号乱序重排为 A/B/C/D 与 1/2/3/4/5，正文未改。**P3 失效文档链接清理**——`invest-cli/docs/INDEX.md` 的 15 条链接指向已归档报告，改为指向归档目录清单，`docs/` 只留 3 份现行文档。**P4 文档表对齐代码表**——`mx-data/SKILL.md` 场景表删掉代码里不存在的 htbr 行，`test_doc_source_truth` 断言改为按 `argv` 首词校验。测试 726→729 |
 | v3.6 | 2026-11 | argo v2.13.0 思路迁移五处收口（只改结构与判据、不加功能）：**P0 SSRF 旁路收口**——eastmoney 的 `requests.post` 与 mxds 的裸 `http.client` 并入共享安全闸新增的 `guarded_request`（POST 形态），此前 DNS 公网校验与禁重定向对二者完全失效；`test_http_gate.py` 用 AST 扫描钉死「生产代码不得出现 requests/http.client/裸 urlopen」。**P1 状态真源**——新增 `sources/envelope.py` 收口 5 份重复 `_envelope` 与 doctor 的 27 处状态字面量（`HEALTH_*` 常量 + `is_blocking()`）。**P2 账本交付条数**——成功记录加 `count`/`empty`，doctor 展示「交付：hithink 1 条」，可区分「慢源拖尾」与「唯一出货」。**P3 空结果基线破位**——`usage_stats` 新增 `suspected_stale`（历史曾非空 + 连续 ≥3 次空 + 跨 ≥2 查询），零新增请求。**P4 文档分层**——14 份过程报告归档 `docs-local/archive/`，`docs/` 只留现行文档。**P5 依赖收口到 uv**——`pyproject.toml` + `uv.lock` + `.python-version`，requirements 降级为派生清单并挂 `check.py --check` 门禁。测试 706→726 |
@@ -784,7 +817,7 @@ This version turns the invest series from "a pile of parallel skills" into a **l
 |:------|:---------------|:-----------|
 | **Methodology** | Analysis frameworks, decision logic | `invest` / `invest-stock` / `invest-fund` / `invest-asset` / `invest-analyst` / `invest-enterprise` / `invest-allocation` / `invest-pool` / `invest-risk` / `invest-discuss` / `invest-macro` |
 | **Data** | Fetch, clean, structure | `mx-data` (a thin wrapper over `invest-cli`; no duplicate auth / routing / fallback) |
-| **Presentation** | Report structure and templates | `mx-templates` (10 report templates, `{{var}}` placeholders, source-agnostic) |
+| **Presentation** | Report structure and templates | `mx-templates` (14 report templates, `{{var}}` placeholders, source-agnostic) |
 
 **Inference tiers: low / medium / high, default low**
 
@@ -908,7 +941,9 @@ skills/
 ├── invest-discuss/            # Masters discussion (multi-perspective validation)
 ├── invest-analyst/            # Institutional-grade output (IC memo/minutes/consensus/daily)
 ├── mx-data/                   # Data layer: thin wrapper over invest-cli (scene → command)
-├── mx-templates/              # Presentation layer: 10 report templates ({{var}} placeholders)
+├── invest-recap-card/         # Market recap card & long-image generator (direct trigger)
+├── mx-templates/              # Presentation layer: 14 report templates ({{var}} placeholders)
+├── mx-mcp-install/            # Miaoxiang MCP multi-agent install helper (standalone)
 └── invest-cli/                # Data layer: CLI + multi-source adapters + regression tests
     └── docs/                  # Data-source notes + performance & defect reports (with repro steps)
 ```
@@ -928,7 +963,10 @@ Issues are the fastest channel and are actively watched: <https://github.com/tax
 ## Version History
 
 | Version | Date | Changes |
+|:-----|:-----|:---------|
 |:--------|:-----|:--------|
+| v3.4.0 | 2026-12 | Deterministic calc + keyless China macro + SEC market-wide filing scan + research delegation contract + loading slimming: new `calc` (F-Score / DuPont / ROIC / Reverse DCF / portfolio risk), `bundle` (concurrent multi-slot aggregation), `intraday` (order book / ticks / money flow / margin / dividends; Eastmoney keyless first, westock fallback); new `china_macro` (9 indicator families + 10Y CGB curve + PBoC TSF, keyless) and `open_macro` (convertibles / crypto liquidity), FRED expanded to 14 series in 7 groups; `sec` extended to market-wide filing scan, `invest-discuss` gains the mispricing six-question falsification checklist; research delegation contract (job / when-not-to-use / nearest-neighbour, opinion-question fallback, unified closing contract, `delegation-book`); ~1100 lines of layered-loading slimming; 840 Python tests + 30 DSH plugin tests passing |
+| v3.3.0 | 2026-12 | Intraday microstructure: new `invest-cli intraday` (5-level order book reusing the same Tencent qt response, ticks read from the last page backwards, minute/daily money flow, margin and dividends in one DTO; Eastmoney keyless first, westock fallback); westock heading-only false success fixed; invalid symbols make zero network calls, a failing block keeps successful blocks; 35 offline tests + 4 live smoke tests |
 | v3.2.2 | 2026-11 | Public release rollup (v3.2–v3.8.2): financial-caliber hardening (US chain `yfinance > fmp > tencent > tiingo`, `bitget` synthetic rToken removed from default equity chain; HK `eastmoney > tencent > yfinance`; US/CN macro split; bond `wind → mxds` fallback); added SeefundGo Fund MCP (credit-based, multi-factor screening & 420s async portfolio check, plain keywords route to YingMi to save credits) and HTBR ETF; `capabilities` expanded to `sfg`/`htbr`; added `doctor`, `usage_log`, SSRF AST gate, single-source `command_registry`, DSH toggle wall, and `uv.lock`; 770 Python tests + 30 DSH plugin tests passing |
 | v3.7 | 2026-11 | Implicit state machines made explicit (structure and criteria only, no new features): **P1 scenario state machine single-source** — `mx-data/scripts/query_router.py`'s `SCENARIO_COMMANDS` previously held only display names and command text, while argv branching lived in `get_data._scenario_cmd()` and fetch mapping in `get_data._FETCHERS`, so one scenario's state was scattered across three places; each scenario now defines `name`/`argv` (with placeholders)/`route_kind` in a single table entry, both derivation bodies are deleted, and 3 new tests pin "table = argv = fetch route". **P2 stage-number cleanup** — `invest-macro`'s A/B/D/C dimension order and `invest-risk`'s 1/2/5/3/4 section order are renumbered to A/B/C/D and 1/2/3/4/5; body text unchanged. **P3 stale doc links removed** — 15 links in `invest-cli/docs/INDEX.md` pointed at archived reports; they now point at the archive index, leaving 3 live docs in `docs/`. **P4 doc table aligned to code table** — the htbr row (absent from code) is dropped from `mx-data/SKILL.md`'s scenario table, and `test_doc_source_truth` now checks the `argv` head word. Tests 726→729 |
 | v3.6 | 2026-11 | Five Argo-v2.13.0-aligned structural fixes (no new features): **P0 SSRF bypass closed** — eastmoney's `requests.post` and mxds's raw `http.client` now go through the shared gate's new `guarded_request` (POST form); previously DNS public-address checks and redirect blocking did not apply to either; `test_http_gate.py` AST-scans to pin "no requests/http.client/raw urlopen in production code". **P1 state single-source** — new `sources/envelope.py` collapses 5 duplicate `_envelope` implementations and doctor's 27 status literals (`HEALTH_*` constants + `is_blocking()`). **P2 ledger delivery counts** — success records gain `count`/`empty`; doctor shows "delivered: hithink 1", distinguishing "slow tail" from "sole supplier". **P3 empty-result baseline break** — `usage_stats` gains `suspected_stale` (ever non-empty + ≥3 consecutive empties + ≥2 distinct queries), zero extra requests. **P4 doc layering** — 14 process reports archived to `docs-local/archive/`, `docs/` keeps only live docs. **P5 dependency uv lock** — `pyproject.toml` + `uv.lock` + `.python-version`; requirements demoted to derived manifests with a `check.py --check` gate. Tests 706→726 |

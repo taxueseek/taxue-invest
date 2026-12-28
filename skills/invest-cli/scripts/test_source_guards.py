@@ -265,6 +265,41 @@ def test_argo_max_results_is_forwarded(monkeypatch) -> None:
     assert "--max-results" in cmd and cmd[cmd.index("--max-results") + 1] == "10"
 
 
+def test_argo_dash_leading_query_placed_after_double_dash(monkeypatch) -> None:
+    """横杠开头的财经查询（如 `-5% 回调`）必须置于 `--` 后，防止被 argparse 当成选项。"""
+    import sources.argo as argo
+
+    seen: dict[str, list[str]] = {}
+
+    def _run(cmd, **kw):
+        seen["cmd"] = list(cmd)
+        return _argo_proc(stdout=json.dumps({"results": [], "errors": []}))
+
+    monkeypatch.setattr(argo.subprocess, "run", _run)
+    monkeypatch.setattr(argo, "known_engines", lambda: {"eastmoney"})
+    monkeypatch.setattr(argo, "locate", lambda: Path("/fake/argo/scripts/search.py"))
+    argo.search("-5% 回调 原因", engine="eastmoney")
+
+    cmd = seen["cmd"]
+    assert "--" in cmd
+    assert cmd[cmd.index("--") + 1] == "-5% 回调 原因"
+
+
+def test_argo_prefers_own_venv_python(tmp_path) -> None:
+    """argo 目录自带 .venv 时优先用其解释器，避免系统 python3 缺 PyYAML 崩溃。"""
+    import sources.argo as argo
+
+    search_py = tmp_path / "scripts" / "search.py"
+    search_py.parent.mkdir(parents=True)
+    search_py.write_text("", encoding="utf-8")
+    assert argo._argo_python(search_py) == "python3"
+
+    venv_py = tmp_path / ".venv" / "bin" / "python"
+    venv_py.parent.mkdir(parents=True)
+    venv_py.write_text("", encoding="utf-8")
+    assert argo._argo_python(search_py) == str(venv_py)
+
+
 def test_argo_unknown_engine_is_an_error_not_empty_success(monkeypatch) -> None:
     """argo 打「未知引擎」时必须是 ok=False —— 空结果 + ok=true 会让人以为「真的没有」。
 
@@ -417,10 +452,10 @@ def test_argo_valid_run_has_no_unknown_engine_false_positive(monkeypatch) -> Non
     assert res["ok"] is True
     assert len(res["data"]["results"]) == 1
 
-# ── 3. FRED：四条序列必须并发（串行 = 四段 RTT 相加）
+# ── 3. FRED：各序列必须并发（串行 = 各段 RTT 相加）
 
 def test_fred_series_are_fetched_concurrently(monkeypatch, tmp_path) -> None:
-    """四条序列互不依赖，必须并发取；串行时耗时是四段之和（实测 2.34s vs 0.64s）。"""
+    """各序列互不依赖，必须并发取；串行时耗时是各段之和（实测 4 条时 2.34s vs 0.64s）。"""
     import threading
 
     import sources.fred as fred
@@ -461,13 +496,13 @@ def test_fred_liquidity_is_cached(monkeypatch, tmp_path) -> None:
     monkeypatch.setattr(fred, "_fetch_series_keyless", _count)
 
     first = fred.liquidity()
-    assert first["ok"] is True and calls["n"] == 4
+    assert first["ok"] is True and calls["n"] == len(fred.SERIES)
     second = fred.liquidity()
     assert second.get("cached") is True
-    assert calls["n"] == 4, "第二次调用仍打了网络 = 缓存没生效"
+    assert calls["n"] == len(fred.SERIES), "第二次调用仍打了网络 = 缓存没生效"
     # 反向：use_cache=False 必须真的绕过缓存（测试与强制刷新依赖它）
     fred.liquidity(use_cache=False)
-    assert calls["n"] == 8
+    assert calls["n"] == 2 * len(fred.SERIES)
 
 
 def test_fred_use_cache_false_writes_nothing(monkeypatch, tmp_path) -> None:
@@ -490,7 +525,7 @@ def test_fred_use_cache_false_writes_nothing(monkeypatch, tmp_path) -> None:
 
 
 def test_fred_partial_failure_is_not_cached(monkeypatch, tmp_path) -> None:
-    """四条序列里有一条失败时不得写缓存：半成品会被固定 30 分钟。"""
+    """任一序列失败时不得写缓存：半成品会被固定 30 分钟。"""
     import sources.fred as fred
 
     monkeypatch.setenv("INVEST_CLI_CACHE_DIR", str(tmp_path))

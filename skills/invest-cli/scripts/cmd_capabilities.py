@@ -46,6 +46,11 @@ WESTOCK_CONVERGED: dict[str, str] = {
     "shareholder": "cn holders（股东研究：十大股东 + 变动）",
     "disclosure": "cn disclosure（财报披露日历）",
     "report": "cn report（研报列表，可翻页）",
+    # 2026-12-16：资金流/两融/分红收敛到 intraday（东财免 key 直连优先，westock 兜底，
+    # 统一 DTO；markdown 仅在终端渲染）。仍可用 westock 透传，但 JSON 结构不稳定。
+    "fund flow": "intraday --sections daily_flow（东财直连 DTO，westock 兜底）",
+    "fund margin": "intraday --sections margin（东财直连 DTO，westock 兜底）",
+    "dividend": "intraday --sections dividend（东财直连 DTO，含 ETF/基金分红；westock 兜底）",
 }
 # 账户/交易域：invest-cli 定位只读数据分析，不为这些建高层入口（透传不新增权限，
 # 但分析链路不消费持仓/下单类数据）。列在此处仅为清单标注。
@@ -145,6 +150,8 @@ def run(source: str, as_json: bool = False) -> int:
         print("\n  高层入口速查：")
         print("    fund <代码> / stock <代码> / us <代码> / screen <条件>")
         print("    quote <代码[,代码...]>                             免鉴权批量实时行情（跨市场，最省时）")
+        print("    intraday <代码> [--sections all]                   盘中微观结构：五档盘口/逐笔/分钟资金流")
+        print("                                                      （可选 daily_flow/margin/dividend，统一 DTO）")
         print("    intent deep <fund|stock|bond|commodity> <标的>   意图深取")
         print("    intent screen/portfolio/plan/macro                意图筛选/组合/方案/宏观")
         print("    info <词> / watchlist                             资讯(argo)/自选")
@@ -153,7 +160,8 @@ def run(source: str, as_json: bool = False) -> int:
         print("    sec <代码> [--search 词|--insiders|--events|--holdings]  SEC EDGAR：全文检索/内部人/事件/13F")
         print("    tenure <基金> [--manager 姓名] [--excel out.xlsx]  任职期复盘（分年度业绩/回撤 + 任职以来 vs 基准）")
         print("    westock <子命令>                                   腾讯微证券长尾能力（筹码/龙虎榜/资金流/")
-        print("                                                      ESG/评级/产业链/板块估值）；高频五个已收敛到 cn；")
+        print("                                                      ESG/评级/产业链/板块估值）；高频五个已收敛到 cn，")
+        print("                                                      资金流/两融/分红已收敛到 intraday；")
         print("                                                      `westock --help` 看 40+ 子命令")
         print("    透传（高级/补漏）：wind / yingmi / ttskill / htbr / sfg — 清单见下方子命令")
         print("    capabilities yingmi | ttskill | westock | sfg | htbr  官方能力清单+收敛标注")
@@ -205,7 +213,7 @@ def run(source: str, as_json: bool = False) -> int:
             print(json.dumps([{"command": k, "status": v} for k, v in WESTOCK_CONVERGED.items()],
                              ensure_ascii=False, indent=2))
             return 0
-        print("\n  westock 已收敛到 cn 高层入口（2026-09-24）\n")
+        print("\n  westock 已收敛到 cn / intraday 高层入口\n")
         for cmd, status in WESTOCK_CONVERGED.items():
             print(f"  westock {cmd:<14} ✅ {status}")
         print("\n  其余 40+ 子命令仍走透传：invest-cli westock <子命令> [参数]")

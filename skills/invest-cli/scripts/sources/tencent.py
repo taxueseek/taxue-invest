@@ -61,6 +61,7 @@ QT_URL = "https://qt.gtimg.cn/q={codes}"
 KLINE_URL = "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get"
 MINUTE_URL = "https://ifzq.gtimg.cn/appstock/app/day/query"
 SEARCH_URL = "https://proxy.finance.qq.com/ifzqgtimg/appstock/smartbox/search/get"
+TICK_URL = "https://stock.gtimg.cn/data/index.php?appn=detail&action=data&c={symbol}&p={page}"
 
 # 超时与重试：原实现是 10s × 2 次（最坏 20s+）。本适配器**可能**被排在链尾，
 # 兜底位烧 20s 比不回答更糟：调用方等不到结果还以为是网络慢。取 6s × 1 次重试
@@ -262,7 +263,8 @@ def _http_get(url: str, encoding: str = "utf-8") -> str:
             })
             with guarded_open(req, _TIMEOUT,
                               allowed_host=("qt.gtimg.cn", "web.ifzq.gtimg.cn",
-                                            "ifzq.gtimg.cn", "proxy.finance.qq.com")) as resp:
+                                            "ifzq.gtimg.cn", "proxy.finance.qq.com",
+                                            "stock.gtimg.cn")) as resp:
                 return resp.read().decode(encoding, "replace")
         except (TimeoutError, OSError) as e:
             last = e
@@ -1015,6 +1017,204 @@ def kline(code: str, period: str = "day", limit: int = 60) -> dict:
     if cache_set:
         cache_set("tencent_kline", ckey, data)
     return _envelope("kline", True, data=data)
+
+
+# ── 五档盘口 / 逐笔成交（盘中微观结构；免鉴权原生端点） ─────────────────────
+#
+# 为什么补这两块：`stock`/`quote` 只消费 qt 行的行情字段，五档报价在下标 9..28
+# 被丢弃——盘口不是新数据源、也不需要新请求，同一个 qt 响应里本来就有。
+# 逐笔成交走 stock.gtimg.cn 分页端点（每页 70 笔，p 从 0 递增，空页即末页）。
+# 实测缺陷（cn-market-data）：固定取 p=0 再 slice(-limit)，拿到的永远是**开盘
+# 最早**的 70 笔而不是最新成交；这里必须从末页倒取。
+#
+# 口径：qt 的挂单量与分笔量原值单位都是「手」，统一 ×100 成「股」，与
+# `order_book`/`ticks` 的 `volume_unit: 股` 一致；成交额单位「元」。
+
+_ORDER_BOOK_MIN_FIELDS = 29
+_LOT_SIZE = 100
+_TICK_PAGE_MAX = 512       # 70 笔/页 → 约 3.5 万笔，覆盖极端活跃标的
+_A_SHARE_RE = re.compile(r"^(sh|sz)\d{6}$")
+
+
+def _fmt_qt_time(raw: str) -> str:
+    ts = str(raw or "").strip()
+    if len(ts) == 14 and ts.isdigit():
+        return (f"{ts[0:4]}-{ts[4:6]}-{ts[6:8]} "
+                f"{ts[8:10]}:{ts[10:12]}:{ts[12:14]}")
+    return ts
+
+
+def parse_order_book(text: str, symbol: str) -> Optional[dict]:
+    """解析 qt 响应里的五档盘口；无有效盘口返回 None。
+
+    字段布局（2026-12-16 实测 sh601398，88 段）：
+      9..18 买一价/量 → 买五价/量；19..28 卖一价/量 → 卖五价/量。
+    停牌或未开盘时十档全 0：这不是行情，返回 None 让上层明确报「无盘口」。
+    """
+    payload = None
+    for line in str(text or "").strip().split(";"):
+        if "=" not in line:
+            continue
+        var, body = line.split("=", 1)
+        var = var.strip()
+        sym = var[2:] if var.startswith("v_") else var
+        if sym.lower() == str(symbol).lower():
+            payload = body.strip().strip('";')
+            break
+    if payload is None:
+        return None
+    fields = payload.split("~")
+    if len(fields) < _ORDER_BOOK_MIN_FIELDS:
+        return None
+
+    def _level(i_price: int, i_vol: int, level: int) -> Optional[dict]:
+        price = _num(fields[i_price])
+        vol = _num(fields[i_vol])
+        if price is None or vol is None:
+            return None
+        return {"level": level, "price": price,
+                "volume": int(round(vol * _LOT_SIZE))}
+
+    bids = [_level(9 + i * 2, 10 + i * 2, i + 1) for i in range(5)]
+    asks = [_level(19 + i * 2, 20 + i * 2, i + 1) for i in range(5)]
+    if any(x is None for x in bids + asks):
+        return None
+    if all(x["price"] <= 0 for x in bids + asks):
+        return None
+    return {
+        "symbol": symbol,
+        "name": fields[1],
+        "time": _fmt_qt_time(fields[30]) if len(fields) > 30 else "",
+        "volume_unit": "股",
+        "bids": bids,
+        "asks": asks,
+    }
+
+
+def parse_trade_ticks(text: str) -> list[dict]:
+    """解析腾讯分笔响应的一页；空页/无引号载荷返回空列表。
+
+    行格式（实测 sh601398）：`序号/时间/价/涨跌/量(手)/额(元)/方向`，
+    例 `4200/14:30:40/8.78/0.00/4337/3807882/B`。
+    """
+    m = re.search(r'"([^"]*)"', str(text or ""))
+    if not m:
+        return []
+    out: list[dict] = []
+    for row in m.group(1).split("|"):
+        parts = row.split("/")
+        if len(parts) < 7:
+            continue
+        try:
+            seq = int(parts[0])
+            price = float(parts[2])
+            volume = int(round(float(parts[4]) * _LOT_SIZE))
+            amount = float(parts[5])
+        except (TypeError, ValueError):
+            continue
+        out.append({
+            "seq": seq,
+            "time": str(parts[1]),
+            "price": price,
+            "volume": volume,
+            "amount": amount,
+            "side": str(parts[6]),
+        })
+    return out
+
+
+def find_latest_tick_page(fetch_page, max_page: int = _TICK_PAGE_MAX) -> tuple[int, list[dict]]:
+    """定位最后一个非空页（指数探测 + 二分），返回 (页码, 该页行)。
+
+    为什么不从 0 线性翻到空页：活跃标的一天约 68 页（实测 sh601398 2026-12-16
+    共 4760+ 笔），线性要 68 次往返；指数探测 + 二分约 10 次。
+    为什么必须找末页：p=0 是开盘最早的一页，只取 p=0 会把早盘旧成交当最新逐笔。
+    """
+    first = fetch_page(0)
+    if not first:
+        return 0, []
+    pages: dict[int, list[dict]] = {0: first}
+
+    def rows_at(page: int) -> list[dict]:
+        if page > max_page:
+            return []
+        if page not in pages:
+            pages[page] = fetch_page(page)
+        return pages[page]
+
+    lo, hi = 0, 1
+    while hi <= max_page and rows_at(hi):
+        lo = hi
+        hi *= 2
+    top = min(hi, max_page + 1)
+    while top - lo > 1:
+        mid = (lo + top) // 2
+        if rows_at(mid):
+            lo = mid
+        else:
+            top = mid
+    return lo, pages.get(lo) or []
+
+
+def _http_get_gbk(url: str) -> str:
+    return _http_get(url, encoding="gbk")
+
+
+def order_book(code: str) -> dict:
+    """五档盘口（腾讯 qt 同响应解析，不额外发请求）。仅沪深 A 股/ETF。"""
+    try:
+        sym = normalize_code(_resolve_one(code))
+    except TencentError as e:
+        return _envelope("order_book", False, error=str(e))
+    if not _A_SHARE_RE.match(sym or ""):
+        return _envelope("order_book", False,
+                         error=f"盘口仅支持沪深 A 股/ETF（sh######/sz######），收到：{code}")
+    try:
+        text = _http_get(QT_URL.format(codes=sym), encoding="gbk")
+    except TencentError as e:
+        return _envelope("order_book", False, error=str(e))
+    book = parse_order_book(text, sym)
+    if not book:
+        return _envelope("order_book", False,
+                         error=f"{sym} 无五档盘口数据（可能停牌、未开盘或代码不存在）")
+    return _envelope("order_book", True, data=book)
+
+
+def ticks(code: str, limit: int = 20) -> dict:
+    """最新逐笔成交（从末页倒取，最多 limit 笔）。仅沪深 A 股/ETF。"""
+    limit = max(1, min(int(limit or 20), 500))
+    try:
+        sym = normalize_code(_resolve_one(code))
+    except TencentError as e:
+        return _envelope("ticks", False, error=str(e))
+    if not _A_SHARE_RE.match(sym or ""):
+        return _envelope("ticks", False,
+                         error=f"逐笔仅支持沪深 A 股/ETF（sh######/sz######），收到：{code}")
+    try:
+        last_page, last_rows = find_latest_tick_page(
+            lambda page: parse_trade_ticks(_http_get_gbk(TICK_URL.format(symbol=sym, page=page))))
+        if not last_rows:
+            return _envelope("ticks", True, data={
+                "symbol": sym, "volume_unit": "股", "items": [], "count": 0,
+                "note": "上游未返回逐笔成交（非交易日、未开盘或该标的无成交）",
+            })
+        collected = list(last_rows)
+        page = last_page - 1
+        while page >= 0 and len(collected) < limit:
+            earlier = parse_trade_ticks(_http_get_gbk(TICK_URL.format(symbol=sym, page=page)))
+            collected = earlier + collected
+            page -= 1
+        items = collected[-limit:]
+        return _envelope("ticks", True, data={
+            "symbol": sym,
+            "volume_unit": "股",
+            "time_basis": "交易时段 HH:MM:SS（最新交易日）",
+            "last_page": last_page,
+            "count": len(items),
+            "items": items,
+        })
+    except TencentError as e:
+        return _envelope("ticks", False, error=str(e))
 
 
 # ── 可用性探测 ────────────────────────────────────────────────────────────

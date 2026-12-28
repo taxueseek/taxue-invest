@@ -403,9 +403,6 @@ def _emit_usage(
                 ]
                 if failed_sids:
                     record["failed_sources"] = failed_sids
-        disabled = disabled_sources()
-        if disabled:
-            record["disabled"] = sorted(disabled)
         else:
             record["tried"] = list(result.get("tried") or [])
             record["error"] = str(result.get("error") or "")[:300]
@@ -416,6 +413,9 @@ def _emit_usage(
                 for e in str(result.get("error") or "").split("; ")
                 if e.strip()
             ][:10]
+        disabled = disabled_sources()
+        if disabled:
+            record["disabled"] = sorted(disabled)
         usage_emit(record)
     except Exception:
         pass

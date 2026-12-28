@@ -61,9 +61,9 @@ SCENARIO_COMMANDS = {
     },
     "industry": {
         "name": "行业板块",
-        "argv": ["stock", "<code>", "--json"],
-        "route_kind": ("stock", "a"),
-        "example": "invest-cli stock 600519 --json && invest-cli cn report 600519",
+        "argv": ["bundle", "industry", "<code>", "--json"],
+        "route_kind": None,
+        "example": "invest-cli bundle industry 600519 --json",
     },
     "news": {
         "name": "资讯舆情",
@@ -79,9 +79,15 @@ SCENARIO_COMMANDS = {
     },
     "enterprise": {
         "name": "企业深度",
-        "argv": ["stock", "<code>", "--json"],
-        "route_kind": ("stock", "a"),
-        "example": "invest-cli stock 600519 --json && invest-cli cn holders 600519",
+        "argv": ["bundle", "enterprise", "<code>", "--json"],
+        "route_kind": None,
+        "example": "invest-cli bundle enterprise 600519 --json",
+    },
+    "intraday": {
+        "name": "盘中微观结构",
+        "argv": ["intraday", "<code>", "--json"],
+        "route_kind": None,
+        "example": "invest-cli intraday 600519 --json",
     },
 }
 
@@ -94,6 +100,7 @@ _TYPE_TO_SCENARIO = {
     "enterprise": "enterprise",
     "news": "news",
     "macro": "macro",
+    "intraday": "intraday",
 }
 
 
@@ -122,8 +129,12 @@ def detect_scenario(query: str = "", target_type: str = "", code: str = "") -> s
         return "stock_hk"
     elif any(k in q for k in ["美股", "us", "aapl", "tsla", "nvda"]):
         return "stock_us"
+    elif any(k in q for k in ["盘口", "五档", "逐笔", "分笔", "微观结构", "资金流", "两融", "融资融券"]):
+        return "intraday"
     elif any(k in q for k in ["基金", "etf", "fund"]):
         return "fund"
+    elif any(k in q for k in ["分红", "派息"]):
+        return "intraday"
     elif any(k in q for k in ["债券", "bond", "国债", "城投"]):
         return "bond"
     elif any(k in q for k in ["行业", "板块", "industry"]):

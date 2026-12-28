@@ -35,9 +35,11 @@ COMMANDS: list[dict[str, Any]] = [
     {"id": "us", "category": "quotes", "zh": "美股行情与历史", "en": "US Stock & History", "desc": "全量快照/EOD历史"},
     {"id": "quote", "category": "quotes", "zh": "极速免鉴权行情", "en": "Fast Quotes (Keyless)", "desc": "跨市场毫秒级批量行情"},
     {"id": "kline", "category": "quotes", "zh": "K线行情", "en": "K-Line Bars", "desc": "日/周/月K线时序"},
+    {"id": "intraday", "category": "quotes", "zh": "盘中微观结构", "en": "Intraday Microstructure", "desc": "五档盘口/逐笔/资金流/两融/分红"},
     {"id": "sec", "category": "fundamentals", "zh": "SEC EDGAR 财报原文", "en": "SEC EDGAR Filings", "desc": "10-K/10-Q/8-K XBRL 原文及全文检索", "direct_source": "sec_edgar"},
     {"id": "fmp", "category": "fundamentals", "zh": "美股三表深取", "en": "FMP Fundamentals", "desc": "三表财务/TTM比率/评级/预测", "direct_source": "fmp"},
-    {"id": "cn", "category": "fundamentals", "zh": "A股市场结构", "en": "CN Market Structure", "desc": "公告检索/一致预期/股东/研报"},
+    {"id": "cn", "category": "fundamentals", "zh": "A股市场结构", "en": "CN Market Structure", "desc": "公告检索/一致预期/股东/研报/可转债双低"},
+    {"id": "calc", "category": "fundamentals", "zh": "确定性排雷与估值", "en": "Deterministic Calc", "desc": "F-Score/杜邦/ROIC/Reverse DCF/组合风险"},
     {"id": "screen", "category": "governance", "zh": "自然语言选股", "en": "NL Stock Screener", "desc": "多因子自然语言选股"},
     {"id": "fund-class", "category": "governance", "zh": "基金三层分类", "en": "Fund Classification", "desc": "大类/风格/细分三层定性"},
     {"id": "tenure", "category": "governance", "zh": "经理任职期复盘", "en": "Manager Tenure Review", "desc": "分年度超额收益与回撤归因"},
@@ -54,6 +56,7 @@ COMMANDS: list[dict[str, Any]] = [
     {"id": "capabilities", "category": "auxiliary", "zh": "能力清单", "en": "Capabilities Matrix", "desc": "各数据源支持能力"},
     {"id": "datasources", "category": "auxiliary", "zh": "数据源状态", "en": "Data Sources Status", "desc": "源可用性与快照链优先级"},
     {"id": "intent", "category": "auxiliary", "zh": "意图路由", "en": "Intent Router", "desc": "资产类型自动识别与分流"},
+    {"id": "bundle", "category": "auxiliary", "zh": "多源并发聚合", "en": "Concurrent Bundle", "desc": "单次进程并发聚合企业/行业/个股/基金/宏观多槽位数据"},
     {"id": "doctor", "category": "auxiliary", "zh": "运行面自检", "en": "Runtime Health Check", "desc": "源/账本/缓存/解释器/软链/副本六面体检"},
 ]
 
@@ -70,7 +73,9 @@ TIMEOUTS: dict[str, int] = {
     "sec": 90_000,
     "screen": 60_000,
     "cn": 60_000,
+    "calc": 60_000,
     "fmp": 60_000,
+    "bundle": 60_000,
 }
 
 # 大结果命令的输出预算（字符）。默认 24k 只够 stock/fund/quote 这类快照；
@@ -81,6 +86,7 @@ OUTPUT_LIMITS: dict[str, int] = {
     "tenure": 80_000,
     "research": 60_000,
     "sfg": 60_000,
+    "bundle": 40_000,
 }
 
 # 插件默认值。json=true 表示默认给模型结构化输出；maxArgs/maxArgChars 是
@@ -120,11 +126,13 @@ SOURCE_EN: dict[str, str] = {
     "bitget": "Bitget rToken",
     "westock": "WeStock CLI",
     "fred": "FRED Macro Series",
+    "open_macro": "Open Macro & CB (Keyless)",
+    "china_macro": "China Macro (Keyless)",
     "argo": "Argo Financial Search",
 }
 SOURCE_KEYLESS: frozenset[str] = frozenset({
     "etfirst", "ttskill", "sec_edgar", "yfinance", "tencent",
-    "bitget", "westock", "fred", "argo",
+    "bitget", "westock", "fred", "open_macro", "china_macro", "argo",
 })
 
 # 凭据面板：只列需要用户配置的源；ref 必须在 data-sources.yaml 的 env_var 中出现。

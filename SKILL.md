@@ -1,13 +1,13 @@
 ---
 name: taxue-invest
 description: |
-  invest系列主入口。识别标的类型，路由到专业分析工具。覆盖个股（A股/港股/美股/机构深度）、基金、单一资产（债券/可转债/大宗商品含黄金十维度/REITs）、宏观与市场环境、机构级内容产出、资产配置、基金池选基、风险管理、企业深度；三层架构：方法论（invest-*）/ 数据（mx-data，invest-cli 的统一封装）/ 呈现（mx-templates 报告模板）。取数统一走 invest-cli（多源数据层：腾讯行情/腾讯微证券/同花顺/东财/yfinance/SEC EDGAR/FRED/Wind/盈米/妙想/天天基金官方 ttskill + argo 财经垂直源）。
+  invest系列主入口。识别标的类型，路由到专业分析工具。覆盖个股（A股/港股/美股/机构深度）、基金、单一资产（债券/可转债/大宗商品/REITs）、宏观与市场环境、机构级内容产出、资产配置、基金池选基、风险管理、企业深度。三层架构：方法论（invest-*）/ 数据（invest-cli 统一多源数据层，mx-data 为薄兼容封装）/ 呈现（mx-templates 报告模板）。数据源清单真源见 `skills/invest-cli/data-sources.yaml`。
 
   触发：「分析一下」「看看这个」「值得买吗」「这只怎么样」「资产配置」「大师怎么看」「基金分析」「股票分析」「黄金能买吗」「转债」「REITs」「债券」「流动性」「市场环境」「出个研报」「自选股」「选基」「风险管理」「企业分析」「/cli」
 
-  Invest series entry. Route by asset type to a dedicated reviewer. Three layers: methodology (invest-*) / data (mx-data, a thin wrapper over invest-cli) / presentation (mx-templates). Unified data layer via invest-cli (Tencent quotes / Tencent WeStock / Hithink / Eastmoney / yfinance / SEC EDGAR / FRED / Wind / YingMi / Miaoxiang / TTFund official ttskill + argo finance vertical sources).
+  Invest series entry. Route by asset type to a dedicated reviewer. Three layers: methodology (invest-*) / data (invest-cli unified multi-source CLI; mx-data thin compat wrapper) / presentation (mx-templates).
 license: Prosperity-3.0
-version: 3.2.2
+version: 3.4.0
 ---
 
 # Invest 系列：投资分析指南
@@ -38,7 +38,7 @@ version: 3.2.2
 | 技能 | 职责 |
 |:-----|:-----|
 | mx-data | 数据层：`invest-cli` 的统一封装（场景→命令映射，零配置） |
-| mx-templates | 呈现层：10 个报告模板（`{{变量}}` 占位，不绑定数据源） |
+| mx-templates | 呈现层：11 个报告模板（`{{变量}}` 占位，不绑定数据源） |
 | invest-cli | 底层 CLI：多源路由 + 整单回退 + 来源标注 |
 
 ### 推理档位

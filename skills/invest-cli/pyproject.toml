@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "invest-cli"
-version = "3.2.2"
+version = "3.4.0"
 description = "投资分析数据层 CLI — 多源取数 + 路由 + 降级（taxue-invest 数据层）"
 readme = "SKILL.md"
 requires-python = ">=3.9"

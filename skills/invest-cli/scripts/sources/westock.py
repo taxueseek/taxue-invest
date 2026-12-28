@@ -174,6 +174,14 @@ def _run(args: list[str], timeout: int = _TIMEOUT) -> str:
     if not _is_help_request(args) and _looks_like_notice(out):
         raise WestockError(f"westock {' '.join(args)} 返回的不是数据，而是通告：{out.strip()[:80]}"
                            f"（rc=0，所以只能靠形状判定）")
+    if not _is_help_request(args) and _looks_like_empty_heading(out):
+        # 实测 `westock dividend sh515080` 对 ETF 只回一行 "#### sh515080"（rc=0）：
+        # 非空，但不是数据。旧实现把它当 ok=True 的「成功结果」，调用方以为查到了。
+        # 判据收窄到「全部非空行都是 markdown 标题」——events/buyback 的空结果带
+        # 「数据为空/区间内无回购数据」正文、macro list 带清单，都不会被误伤。
+        raise WestockError(
+            f"westock {' '.join(args)} 只返回了标题（markdown 标题行，无表格或数据行），"
+            f"视为空结果：{out.strip()[:80]}")
     if not _is_help_request(args) and _looks_like_help(out):
         # 参数没对上子命令：CLI 打帮助 + rc=0。这不是数据，必须报出来，
         # 否则「命令写错了」会被读成「查到了东西」（known-issues ⑮ 的同一类）。
@@ -193,6 +201,17 @@ def _looks_like_help(out: str) -> bool:
     # 打的是 "Group: 期货" + "Usage:"，只有加上 Group 才拦得住。
     return "Usage:" in head and ("Available Commands:" in head or "Flags:" in head
                                 or "Group:" in head)
+
+
+def _looks_like_empty_heading(out: str) -> bool:
+    """输出是否只有 markdown 标题行（空壳结果）——不是数据。
+
+    实测 `westock dividend sh515080`（ETF）输出 "\n#### sh515080\n\n"，
+    rc=0、非空、无表格，旧实现照样返回 ok=True。判据必须是「**所有**非空行
+    都以 # 开头」：只要有一行正文（哪怕是「数据为空」）就不是空壳。
+    """
+    lines = [ln.strip() for ln in str(out or "").splitlines() if ln.strip()]
+    return bool(lines) and all(ln.startswith("#") for ln in lines)
 
 
 def _looks_like_notice(out: str) -> bool:

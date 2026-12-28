@@ -81,11 +81,11 @@ def test_deep_bond_keeps_target() -> None:
 
 
 def test_deep_commodity_routes_ttskill_gold() -> None:
-    # ttfund 已退役：黄金深取改走官方 TTFUND_GOLD_INFO
+    # 商品深取走 commodity_deep（ttskill 优先，不可用时自动降级 yfinance → argo）
     d = _dispatch("deep", "commodity AU9999")
-    assert d["route"][0] == "ttskill_scene"
-    assert d["route"][1] == "TTFUND_GOLD_INFO"
-    assert d["route"][2] == {"query_scope": "gold"}
+    assert d["route"][0] == "commodity_deep"
+    assert d["route"][1] == "AU9999"
+    assert d["route"][2] is None
 
 
 def test_classify_english_type_words() -> None:

@@ -5,7 +5,6 @@ description: |
   覆盖：IC研报、行业深度、首次覆盖、业绩点评、事件驱动、市场日报。
   触发：「出一份茅台的IC报告」「写一份XX的行业深度」「XX业绩点评」「怎么看待XX政策」「出个日报」
   与invest系列区别：invest-stock/fund做「买不买」的判断，invest-analyst做「怎么写/怎么产出」的机构级内容交付。
-disable-model-invocation: true
 ---
 
 # invest-analyst：全能分析师工作台
@@ -27,36 +26,23 @@ disable-model-invocation: true
 
 ## 数据获取
 
-**统一走 mx-data 数据层**：
+**直调 `invest-cli`**（多接口场景用 `bundle` 单次并发）：
 
 ```bash
-# <mx-data> = mx-data 技能安装目录（与本技能同批安装，路径随安装器而定）
-# 行业数据
-python3 <mx-data>/scripts/get_data.py --type industry --name "半导体" --metrics ["size","growth","pe"]
+# 行业研究（并发：行情快照 + 研报列表）
+invest-cli bundle industry <代码> --json
 
-# 企业深度数据
-python3 <mx-data>/scripts/get_data.py --type enterprise --code <代码> --metrics ["revenue","profit","debt_ratio"]
+# 企业深度（并发：行情快照 + 十大股东 + 公告列表）
+invest-cli bundle enterprise <代码> --json
+
+# 宏观/行业背景检索
+invest-cli info "<行业或事件关键词>" --json
 ```
 
-## 估值方法论
+## 估值交叉验证规则
 
-### 方法选择矩阵
-
-| 方法 | 适用场景 | 核心输入 | 局限 |
-|------|---------|---------|------|
-| DCF | 现金流稳定企业 | WACC / 永续增长率 / FCF 预测 | 对假设敏感 |
-| PE | 盈利稳定企业 | EPS / 可比公司 PE | 不适用亏损企业 |
-| PB | 重资产/金融企业 | BVPS / 可比公司 PB | 不适用轻资产企业 |
-| EV/EBITDA | 资本密集企业 | EBITDA / 可比公司 EV/EBITDA | 不考虑资本结构差异 |
-| DDM | 高分红企业 | 股息 / 要求回报率 / 增长率 | 不适用不分红企业 |
-| PS | 亏损/高增长企业 | 营收 / 可比公司 PS | 不考虑盈利能力 |
-| NAV | 重资产/REITs | 资产价值 - 负债 | 不适用轻资产企业 |
-
-### 估值交叉验证规则
-
-- 至少用 2 种方法交叉验证
-- 估值差异 > 30% 时，需说明原因
-- 安全边际 = 估值 - 市价 > 20%
+估值方法矩阵（DCF / PE / PB / EV/EBITDA / DDM / PS / NAV）见 `../invest-stock/SKILL.md` 第三关；机构产出硬约束：
+- 至少用 2 种方法交叉验证；估值差异 > 30% 时必须解释原因；安全边际以估值高于市价 20%+ 为基准参考。
 
 ---
 
@@ -87,12 +73,33 @@ python3 <mx-data>/scripts/get_data.py --type enterprise --code <代码> --metric
 
 ---
 
+## 场景细则（按需读取，不预读）
+
+六大场景的完整工作流在 `references/` 下，按场景只读对应一份（共享引擎与文档适配见下表末行）：
+
+| 场景/主题 | 细则文件 |
+|------|------|
+| IC 研报全流程 | `references/ic-report.md` |
+| 行业深度 / 主题策略 | `references/thematic-strategy.md` |
+| 事件驱动 | `references/event-driven.md` |
+| 一致预期梳理 | `references/consensus.md` |
+| 可比公司速览 | `references/comps-quick.md` |
+| 阅读卡 / 速读 | `references/reading-card.md` |
+| 市场日报 | `references/market-daily.md` |
+| 共享引擎与文档适配 | `references/_engine.md`、`references/_adapter-annual.md`、`references/_adapter-quarterly.md`、`references/_adapter-prospectus.md`、`references/_adapter-research.md`、`references/_adapter-generic.md`（适配器按文档类型取其一） |
+
+行业背景与竞争格局无独立技能承接时，用 `invest-cli info` 检索 + 本技能「产业链分析框架」自建，不再指向外部行业技能。
+
+---
+
 ## 报告写作原则
 
 1. **数据驱动**：每个结论有数据支撑，不编造
 2. **逻辑清晰**：投资要点 → 分析 → 结论 → 风险
 3. **专业术语**：用机构语言，不用口语
 4. **风险提示**：必须包含，不构成投资建议
+5. **先夺框架**：成文前先出框架稿并删改定稿（模块、问题、所需数据，复用 `references/_engine.md` 五层），定稿后再逐模块填数；框架不外包给模型默认套路
+6. **缺数标注**：材料没有写「未提及」并列待补数据；关键数字标出处；末尾附「你可能遗漏的 3 个问题」
 
 ## 核心原则
 
